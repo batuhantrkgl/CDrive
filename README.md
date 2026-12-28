@@ -6,7 +6,7 @@
 
 [![Fedora COPR](https://img.shields.io/badge/Fedora%20COPR-batuhantrkgl%2Fcdrive-blue?logo=fedora)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Copr build status](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/package/cdrive/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
-[![Version](https://img.shields.io/badge/version-1.0.3-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
+[![Version](https://img.shields.io/badge/version-1.0.4-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#cross-compilation)
 [![Dependencies](https://img.shields.io/badge/dependencies-libcurl%20%7C%20json--c-orange)](#prerequisites)
@@ -172,7 +172,7 @@ cdrive upload photo.jpg --json
 cdrive version          # Show current version and check for new releases
 cdrive update --check   # Force an update check bypassing the 4-hour cache
 cdrive update --auto    # Download and replace binary with the latest release
-cdrive update --compile # Automatically fetch latest source and compile locally
+cdrive update --compile # Show instructions to fetch latest source and compile locally
 ```
 
 ---

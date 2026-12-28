@@ -2,7 +2,7 @@
 #include "download.h"
 #include "cdrive.h"
 #include <time.h>    // Needed for ETA calculation
-#include <stdlib.h>  // Needed for system()
+#include <stdlib.h>  // Needed for malloc/free
 #include <string.h>  // Needed for strlen
 #include <math.h>    // Needed for isnan()
 
@@ -20,6 +20,8 @@ struct DownloadProgressData {
     time_t start_time;
     const char *filename;
     curl_off_t resume_offset;
+    curl_off_t content_range_total;
+    int completed;
 };
 
 // --- Forward declarations for local functions ---
@@ -109,7 +111,7 @@ int cdrive_pull_interactive(void) {
 
         if (file_count == 0) {
             print_info("This folder is empty. Press enter to go back.");
-            getchar();
+            (void)getchar();
             if (files) {
                 free(files);
                 files = NULL;
@@ -198,8 +200,12 @@ int cdrive_pull_interactive(void) {
 static int get_file_metadata(const char *file_id, char *filename_out, size_t filename_size) {
     APIResponse response = {0};
 
+    char *encoded_id = url_encode(file_id);
+    if (!encoded_id) return -1;
+
     char url[1024];
-    snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s?fields=name,mimeType", file_id);
+    snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s?fields=name,mimeType", encoded_id);
+    free(encoded_id);
 
     if (cdrive_api_get(url, &response) != 0) {
         return -1;
@@ -231,55 +237,110 @@ static int get_file_metadata(const char *file_id, char *filename_out, size_t fil
 }
 
 static int fetch_files_for_browser(const char *folder_id, BrowserFile **files, int *count) {
-    APIResponse response = {0};
+    *files = NULL;
+    *count = 0;
 
-    char url[1024];
     char *escaped_folder = escape_drive_query(folder_id);
     char *encoded_folder_id = url_encode(escaped_folder ? escaped_folder : folder_id);
     if (escaped_folder) free(escaped_folder);
-    snprintf(url, sizeof(url),
-             "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=files(id,name,mimeType)&orderBy=folder,name&pageSize=1000",
-             DRIVE_API_URL, encoded_folder_id ? encoded_folder_id : folder_id);
-    if (encoded_folder_id) free(encoded_folder_id);
+    if (!encoded_folder_id) return -1;
 
-    if (cdrive_api_get(url, &response) != 0) {
+    int capacity = 0;
+    char *page_token = NULL;
+    int ok = 1;
+
+    for (int page = 0; page < 100; page++) {
+        APIResponse response = {0};
+        char url[4096];
+        if (page_token && page_token[0]) {
+            char *encoded_token = url_encode(page_token);
+            if (!encoded_token) {
+                ok = 0;
+                break;
+            }
+            snprintf(url, sizeof(url),
+                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType)&orderBy=folder,name&pageSize=1000&pageToken=%s",
+                     DRIVE_API_URL, encoded_folder_id, encoded_token);
+            free(encoded_token);
+        } else {
+            snprintf(url, sizeof(url),
+                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType)&orderBy=folder,name&pageSize=1000",
+                     DRIVE_API_URL, encoded_folder_id);
+        }
+
+        if (cdrive_api_get(url, &response) != 0) {
+            ok = 0;
+            break;
+        }
+
+        free(page_token);
+        page_token = NULL;
+
+        json_object *root = json_tokener_parse(response.data);
+        free(response.data);
+        if (!root) {
+            ok = 0;
+            break;
+        }
+
+        json_object *files_array;
+        if (json_object_object_get_ex(root, "files", &files_array) &&
+            json_object_get_type(files_array) == json_type_array) {
+            int n = json_object_array_length(files_array);
+            if (n > 0) {
+                if (*count + n > capacity) {
+                    int new_cap = capacity == 0 ? n : capacity * 2;
+                    while (new_cap < *count + n) new_cap *= 2;
+                    BrowserFile *tmp = realloc(*files, sizeof(BrowserFile) * (size_t)new_cap);
+                    if (!tmp) {
+                        json_object_put(root);
+                        ok = 0;
+                        break;
+                    }
+                    *files = tmp;
+                    capacity = new_cap;
+                }
+                for (int i = 0; i < n; i++) {
+                    json_object *file_obj = json_object_array_get_idx(files_array, i);
+                    json_object *id_obj = NULL, *name_obj = NULL, *mime_obj = NULL;
+                    json_object_object_get_ex(file_obj, "id", &id_obj);
+                    json_object_object_get_ex(file_obj, "name", &name_obj);
+                    json_object_object_get_ex(file_obj, "mimeType", &mime_obj);
+
+                    const char *id_str = id_obj ? json_object_get_string(id_obj) : "";
+                    const char *name_str = name_obj ? json_object_get_string(name_obj) : "unknown";
+                    const char *mime_str = mime_obj ? json_object_get_string(mime_obj) : "";
+
+                    strncpy((*files)[*count].id, id_str ? id_str : "", sizeof((*files)[*count].id) - 1);
+                    (*files)[*count].id[sizeof((*files)[*count].id) - 1] = '\0';
+                    sanitize_filename((*files)[*count].name, name_str ? name_str : "unknown", sizeof((*files)[*count].name));
+                    (*files)[*count].is_folder = (mime_str && strcmp(mime_str, "application/vnd.google-apps.folder") == 0);
+                    (*count)++;
+                }
+            }
+        }
+
+        json_object *next_obj;
+        if (json_object_object_get_ex(root, "nextPageToken", &next_obj)) {
+            const char *next_str = json_object_get_string(next_obj);
+            if (next_str && next_str[0]) {
+                page_token = strdup(next_str);
+            }
+        }
+        json_object_put(root);
+
+        if (!page_token) break;
+    }
+
+    free(page_token);
+    free(encoded_folder_id);
+
+    if (!ok) {
+        free(*files);
+        *files = NULL;
+        *count = 0;
         return -1;
     }
-    json_object *root = json_tokener_parse(response.data);
-    if (!root) { free(response.data); return -1; }
-    json_object *files_array;
-    if (json_object_object_get_ex(root, "files", &files_array)) {
-        *count = json_object_array_length(files_array);
-        if (*count > 0) {
-            *files = malloc(sizeof(BrowserFile) * (*count));
-            if (!*files) {
-                json_object_put(root);
-                free(response.data);
-                *count = 0;
-                return -1;
-            }
-            for (int i = 0; i < *count; i++) {
-                json_object *file_obj = json_object_array_get_idx(files_array, i);
-                json_object *id_obj = NULL, *name_obj = NULL, *mime_obj = NULL;
-                json_object_object_get_ex(file_obj, "id", &id_obj);
-                json_object_object_get_ex(file_obj, "name", &name_obj);
-                json_object_object_get_ex(file_obj, "mimeType", &mime_obj);
-
-                const char *id_str = id_obj ? json_object_get_string(id_obj) : "";
-                const char *name_str = name_obj ? json_object_get_string(name_obj) : "unknown";
-                const char *mime_str = mime_obj ? json_object_get_string(mime_obj) : "";
-
-                strncpy((*files)[i].id, id_str ? id_str : "", sizeof((*files)[i].id) - 1);
-                (*files)[i].id[sizeof((*files)[i].id) - 1] = '\0';
-                sanitize_filename((*files)[i].name, name_str ? name_str : "unknown", sizeof((*files)[i].name));
-                (*files)[i].is_folder = (mime_str && strcmp(mime_str, "application/vnd.google-apps.folder") == 0);
-            }
-        } else {
-            *files = NULL;
-        }
-    }
-    json_object_put(root);
-    free(response.data);
     return 0;
 }
 
@@ -295,6 +356,26 @@ static void format_size(char *buf, size_t size, double bytes) {
         i++;
     }
     snprintf(buf, size, "%.2f %s", bytes, suffixes[i]);
+}
+
+static size_t header_callback(char *buffer, size_t size, size_t nitems, void *userdata) {
+    size_t total = size * nitems;
+    struct DownloadProgressData *data = (struct DownloadProgressData *)userdata;
+    if (data && total > 14 && strncasecmp(buffer, "Content-Range:", 14) == 0) {
+        const char *slash = memchr(buffer + 14, '/', total - 14);
+        if (slash && slash + 1 < buffer + total) {
+            long long remote_total = -1;
+            char tmp[32];
+            size_t rem = (size_t)((buffer + total) - (slash + 1));
+            if (rem >= sizeof(tmp)) rem = sizeof(tmp) - 1;
+            memcpy(tmp, slash + 1, rem);
+            tmp[rem] = '\0';
+            if (sscanf(tmp, "%lld", &remote_total) == 1 && remote_total >= 0) {
+                data->content_range_total = (curl_off_t)remote_total;
+            }
+        }
+    }
+    return total;
 }
 
 static size_t write_file_callback(void *ptr, size_t size, size_t nmemb, void *stream) {
@@ -369,7 +450,8 @@ static int progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow
     // --- FINAL FIX: Print with \r and ANSI clear-line code \x1b[K ---
     fprintf(stderr, "\r%s\x1b[K", line_buffer);
 
-    if (dlnow == dltotal) {
+    if (dltotal > 0 && dlnow == dltotal && !data->completed) {
+        data->completed = 1;
         fprintf(stderr, "\n");
     }
 
@@ -409,7 +491,23 @@ static int download_file_with_progress(const char *file_id, const char *filename
         printf("  Existing bytes: %lld\n", (long long)resume_offset);
     }
 
-    struct DownloadProgressData progress_data = { .fp = fp, .filename = filename, .resume_offset = resume_offset };
+    struct DownloadProgressData progress_data = {
+        .fp = fp,
+        .filename = filename,
+        .resume_offset = resume_offset,
+        .content_range_total = -1,
+        .completed = 0
+    };
+
+    char *encoded_id = url_encode(file_id);
+    if (!encoded_id) {
+        fclose(fp);
+        print_error("Failed to encode file ID.");
+        return -1;
+    }
+
+    int is_success = 0;
+    int stale_part = 0;
 
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) {
@@ -420,16 +518,20 @@ static int download_file_with_progress(const char *file_id, const char *filename
         if (!curl) break;
 
         char url[MAX_URL_SIZE];
-        snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s?alt=media", file_id);
+        snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s?alt=media", encoded_id);
         char auth_header[MAX_HEADER_SIZE];
         snprintf(auth_header, sizeof(auth_header), "Authorization: Bearer %s", g_tokens.access_token);
         struct curl_slist *headers = curl_slist_append(NULL, auth_header);
         
         progress_data.start_time = time(NULL);
         progress_data.curl = curl;
+        progress_data.content_range_total = -1;
+        progress_data.completed = 0;
 
         curl_easy_setopt(curl, CURLOPT_URL, url);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &progress_data);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &progress_data);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
@@ -454,8 +556,22 @@ static int download_file_with_progress(const char *file_id, const char *filename
         curl_easy_cleanup(curl);
         progress_data.curl = NULL;
 
-        int is_success = (res == CURLE_OK && (http_code == 200 || (resume_offset > 0 && (http_code == 206 || http_code == 416))));
-        if (is_success) break;
+        if (res == CURLE_OK && http_code == 200) {
+            is_success = 1;
+            break;
+        }
+        if (res == CURLE_OK && resume_offset > 0 && http_code == 206) {
+            is_success = 1;
+            break;
+        }
+        if (res == CURLE_OK && resume_offset > 0 && http_code == 416) {
+            if (progress_data.content_range_total >= 0 && progress_data.content_range_total == resume_offset) {
+                is_success = 1;
+            } else {
+                stale_part = 1;
+            }
+            break;
+        }
 
         // Rollback any erroneous bytes written before retrying
         fflush(fp);
@@ -476,19 +592,25 @@ static int download_file_with_progress(const char *file_id, const char *filename
         print_warning("Authentication token expired. Refreshing and retrying...");
     }
 
+    free(encoded_id);
     fclose(fp);
 
-    int is_success = (res == CURLE_OK && (http_code == 200 || (resume_offset > 0 && (http_code == 206 || http_code == 416))));
     if (!is_success) {
         if (res == CURLE_OK) {
              fprintf(stderr, "\n");
         }
-        print_error("Download failed.");
-        if (http_code != 200 && http_code != 206) fprintf(stderr, "HTTP Error: %ld\n", http_code);
-        if (res != CURLE_OK) fprintf(stderr, "cURL Error: %s\n", curl_easy_strerror(res));
-        // Leave .part file for resumption, but notify user
-        print_info("Partial download saved. Use the same command to resume.");
-        printf("  Partial file: %s\n", part_filename);
+        if (stale_part) {
+            print_error("Partial download does not match remote file size (remote file may have changed).");
+            remove(part_filename);
+            print_info("Removed stale partial file. Please re-run the download command.");
+        } else {
+            print_error("Download failed.");
+            if (http_code != 200 && http_code != 206) fprintf(stderr, "HTTP Error: %ld\n", http_code);
+            if (res != CURLE_OK) fprintf(stderr, "cURL Error: %s\n", curl_easy_strerror(res));
+            // Leave .part file for resumption, but notify user
+            print_info("Partial download saved. Use the same command to resume.");
+            printf("  Partial file: %s\n", part_filename);
+        }
         return -1;
     }
 

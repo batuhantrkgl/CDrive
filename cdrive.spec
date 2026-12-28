@@ -1,5 +1,5 @@
 Name:           cdrive
-Version:        1.0.3
+Version:        1.0.4
 Release:        1%{?dist}
 Summary:        Professional command-line interface for Google Drive
 
@@ -37,5 +37,12 @@ downloads, multi-file uploads, search, and structured JSON output.
 %{_bindir}/%{name}
 
 %changelog
+* Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.0.4-1
+- Enable native TLS (Schannel/SecureTransport) for Windows and macOS CI builds
+- Fix self-updater for raw release binaries, armhf matching, and SHA-256 verification
+- Add OAuth2 PKCE (S256), state CSRF validation, and strict request-line parsing
+- Fix JSON output escaping/error handling, pagination, HTTP 416 resume safety, and globbing
+- Remove shell system() calls and redundant pre-upload API round trips
+
 * Sat Sep 12 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.0.3-1
 - Initial release of cdrive 1.0.3 for Fedora COPR

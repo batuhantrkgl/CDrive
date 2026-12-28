@@ -9,7 +9,7 @@ spec ?= cdrive.spec
 srpm:
 	@mkdir -p $(outdir)
 	@version=$$(grep 'CDRIVE_VERSION' cdrive.h | cut -d'"' -f2); \
-	if [ -z "$$version" ]; then version="1.0.3"; fi; \
+	if [ -z "$$version" ]; then version="1.0.4"; fi; \
 	echo "Building source archive for cdrive $$version..."; \
 	tar --exclude='./.git' --exclude='./out' --exclude='./sysroot' --exclude='./*.rpm' \
 		--transform "s,^\.,CDrive-$$version," \

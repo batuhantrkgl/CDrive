@@ -138,8 +138,6 @@ static void format_display_name(const char *name, char *buf, size_t buf_len, siz
 }
 
 int cdrive_search(const char *query) {
-    APIResponse response = {0};
-
     if (load_tokens(&g_tokens) != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
@@ -158,69 +156,116 @@ int cdrive_search(const char *query) {
         return -1;
     }
 
-    char url[2048];
-    snprintf(url, sizeof(url),
-             "%s?q=name%%20contains%%20%%27%s%%27%%20and%%20trashed=false&fields=files(id,name,mimeType,size,modifiedTime)&pageSize=1000",
-             DRIVE_API_URL, encoded_query);
-    free(encoded_query);
+    json_object *all_files = json_object_new_array();
+    char *page_token = NULL;
+    int api_ok = 1;
 
-    if (cdrive_api_get(url, &response) != 0) {
-        print_error("Search failed");
-        return -1;
-    }
+    for (int page = 0; page < 100; page++) {
+        APIResponse response = {0};
+        char url[4096];
+        if (page_token && page_token[0]) {
+            char *encoded_token = url_encode(page_token);
+            if (!encoded_token) {
+                api_ok = 0;
+                break;
+            }
+            snprintf(url, sizeof(url),
+                     "%s?q=name%%20contains%%20%%27%s%%27%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=1000&pageToken=%s",
+                     DRIVE_API_URL, encoded_query, encoded_token);
+            free(encoded_token);
+        } else {
+            snprintf(url, sizeof(url),
+                     "%s?q=name%%20contains%%20%%27%s%%27%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=1000",
+                     DRIVE_API_URL, encoded_query);
+        }
 
-    if (response.data) {
-        json_object *root = json_tokener_parse(response.data);
-        if (root) {
+        if (cdrive_api_get(url, &response) != 0) {
+            api_ok = 0;
+            break;
+        }
+
+        free(page_token);
+        page_token = NULL;
+
+        if (response.data) {
+            json_object *root = json_tokener_parse(response.data);
+            free(response.data);
+            if (!root) {
+                api_ok = 0;
+                break;
+            }
             json_object *files_array;
             if (json_object_object_get_ex(root, "files", &files_array) &&
                 json_object_get_type(files_array) == json_type_array) {
-                int num_files = json_object_array_length(files_array);
-
-                if (g_json_mode) {
-                    printf("[");
-                    for (int i = 0; i < num_files; i++) {
-                        json_object *file_obj = json_object_array_get_idx(files_array, i);
-                        printf("%s", json_object_to_json_string(file_obj));
-                        if (i < num_files - 1) printf(",");
-                    }
-                    printf("]");
-                } else {
-                    printf("\n");
-                    if (num_files > 0) {
-                        print_colored("TYPE\tNAME\t\t\t\t\tID\n", COLOR_BOLD);
-                        print_colored("----\t----\t\t\t\t\t--\n", COLOR_BOLD);
-
-                        for (int i = 0; i < num_files; i++) {
-                            json_object *file_obj = json_object_array_get_idx(files_array, i);
-                            json_object *id_obj, *name_obj, *mime_type_obj;
-
-                            if (json_object_object_get_ex(file_obj, "id", &id_obj) &&
-                                json_object_object_get_ex(file_obj, "name", &name_obj) &&
-                                json_object_object_get_ex(file_obj, "mimeType", &mime_type_obj)) {
-                                const char *mime_type = json_object_get_string(mime_type_obj);
-                                if (strcmp(mime_type, "application/vnd.google-apps.folder") == 0) {
-                                    print_colored("[DIR] ", COLOR_CYAN);
-                                } else {
-                                    print_colored("[FILE]", COLOR_WHITE);
-                                }
-                                char display_name[64];
-                                format_display_name(json_object_get_string(name_obj), display_name, sizeof(display_name), 40);
-                                printf("\t%-40.40s\t", display_name);
-                                print_colored(json_object_get_string(id_obj), COLOR_YELLOW);
-                                printf("\n");
-                            }
-                        }
-                    } else {
-                        print_info("No files found matching the search query.");
-                    }
+                int count = json_object_array_length(files_array);
+                for (int i = 0; i < count; i++) {
+                    json_object *file_obj = json_object_array_get_idx(files_array, i);
+                    json_object_array_add(all_files, json_object_get(file_obj));
+                }
+            }
+            json_object *next_obj;
+            if (json_object_object_get_ex(root, "nextPageToken", &next_obj)) {
+                const char *next_str = json_object_get_string(next_obj);
+                if (next_str && next_str[0]) {
+                    page_token = strdup(next_str);
                 }
             }
             json_object_put(root);
         }
-        free(response.data);
+
+        if (!page_token) break;
     }
 
+    free(page_token);
+    free(encoded_query);
+
+    if (!api_ok) {
+        json_object_put(all_files);
+        print_error("Search failed");
+        return -1;
+    }
+
+    if (g_json_mode) {
+        json_object *out = json_object_new_object();
+        json_object_object_add(out, "command", json_object_new_string("search"));
+        json_object_object_add(out, "query", json_object_new_string(query));
+        json_object_object_add(out, "results", all_files);
+        printf("%s\n", json_object_to_json_string(out));
+        json_object_put(out);
+        return 0;
+    }
+
+    int num_files = json_object_array_length(all_files);
+    printf("\n");
+    if (num_files > 0) {
+        print_colored("TYPE\tNAME\t\t\t\t\tID\n", COLOR_BOLD);
+        print_colored("----\t----\t\t\t\t\t--\n", COLOR_BOLD);
+
+        for (int i = 0; i < num_files; i++) {
+            json_object *file_obj = json_object_array_get_idx(all_files, i);
+            json_object *id_obj, *name_obj, *mime_type_obj;
+
+            if (json_object_object_get_ex(file_obj, "id", &id_obj) &&
+                json_object_object_get_ex(file_obj, "name", &name_obj) &&
+                json_object_object_get_ex(file_obj, "mimeType", &mime_type_obj)) {
+                const char *mime_type = json_object_get_string(mime_type_obj);
+                if (mime_type && strcmp(mime_type, "application/vnd.google-apps.folder") == 0) {
+                    print_colored("[DIR] ", COLOR_CYAN);
+                } else {
+                    print_colored("[FILE]", COLOR_WHITE);
+                }
+                char display_name[64];
+                format_display_name(json_object_get_string(name_obj), display_name, sizeof(display_name), 40);
+                printf("\t%-40.40s\t", display_name);
+                print_colored(json_object_get_string(id_obj), COLOR_YELLOW);
+                printf("\n");
+            }
+        }
+    } else {
+        print_info("No files found matching the search query.");
+    }
+
+    json_object_put(all_files);
     return 0;
 }
 
@@ -243,7 +288,13 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
     }
 
     char url[1024];
-    snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s/permissions", file_id);
+    char *encoded_id = url_encode(file_id);
+    if (!encoded_id) {
+        print_error("Failed to encode file ID");
+        return -1;
+    }
+    snprintf(url, sizeof(url), "https://www.googleapis.com/drive/v3/files/%s/permissions", encoded_id);
+    free(encoded_id);
 
     json_object *share_obj = json_object_new_object();
     json_object_object_add(share_obj, "type", json_object_new_string("user"));
@@ -272,8 +323,11 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
         curl_easy_setopt(curl, CURLOPT_URL, url);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_data);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
         curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
 
@@ -315,8 +369,13 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
     if (response.data) free(response.data);
 
     if (g_json_mode) {
-        printf("{\"status\":\"success\",\"file_id\":\"%s\",\"shared_with\":\"%s\",\"role\":\"%s\"}\n",
-               file_id, email, role);
+        json_object *out = json_object_new_object();
+        json_object_object_add(out, "status", json_object_new_string("success"));
+        json_object_object_add(out, "file_id", json_object_new_string(file_id));
+        json_object_object_add(out, "shared_with", json_object_new_string(email));
+        json_object_object_add(out, "role", json_object_new_string(role));
+        printf("%s\n", json_object_to_json_string(out));
+        json_object_put(out);
     } else {
         print_success("File shared successfully!");
         printf("  File ID: %s\n", file_id);
@@ -359,6 +418,7 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
 
         do {
             if (strcmp(fd.name, ".") == 0 || strcmp(fd.name, "..") == 0) continue;
+            if (fd.attrib & _A_SUBDIR) continue;
             if (*count >= capacity) {
                 capacity *= 2;
                 char **new_results = realloc(*results, sizeof(char *) * (size_t)capacity);
@@ -398,19 +458,30 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
         int ret = glob(pattern, GLOB_MARK, NULL, &g);
         if (ret != 0) return -1;
 
-        *count = (int)g.gl_pathc;
-        *results = malloc(sizeof(char *) * (size_t)(*count));
+        *count = 0;
+        *results = malloc(sizeof(char *) * g.gl_pathc);
         if (!*results) { globfree(&g); return -1; }
 
-        for (int i = 0; i < *count; i++) {
-            (*results)[i] = strdup(g.gl_pathv[i]);
-            if (!(*results)[i]) {
-                for (int j = 0; j < i; j++) free((*results)[j]);
-                free(*results); globfree(&g); return -1;
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            const char *path = g.gl_pathv[i];
+            size_t plen = strlen(path);
+            // Skip directories marked with trailing '/' by GLOB_MARK
+            if (plen > 0 && path[plen - 1] == '/') continue;
+            (*results)[*count] = strdup(path);
+            if (!(*results)[*count]) {
+                for (int j = 0; j < *count; j++) free((*results)[j]);
+                free(*results); *results = NULL; *count = 0;
+                globfree(&g); return -1;
             }
+            (*count)++;
         }
 
         globfree(&g);
+        if (*count == 0) {
+            free(*results);
+            *results = NULL;
+            return -1;
+        }
         return 0;
     }
 #endif
@@ -491,53 +562,20 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
         return -1;
     }
 
-    // Validate token before upload by making a quick API call
-    CURL *test_curl = curl_easy_init();
-    if (test_curl) {
-        APIResponse test_response = {0};
-        char auth_header[MAX_HEADER_SIZE];
-        snprintf(auth_header, sizeof(auth_header), "Authorization: Bearer %s", g_tokens.access_token);
-        struct curl_slist *test_headers = NULL;
-        test_headers = curl_slist_append(test_headers, auth_header);
-        
-        curl_easy_setopt(test_curl, CURLOPT_URL, "https://www.googleapis.com/drive/v3/about?fields=user");
-        curl_easy_setopt(test_curl, CURLOPT_HTTPHEADER, test_headers);
-        curl_easy_setopt(test_curl, CURLOPT_WRITEFUNCTION, write_response_callback);
-        curl_easy_setopt(test_curl, CURLOPT_WRITEDATA, &test_response);
-        
-        CURLcode test_res = curl_easy_perform(test_curl);
-        long test_http_code = 0;
-        curl_easy_getinfo(test_curl, CURLINFO_RESPONSE_CODE, &test_http_code);
-        
-        curl_slist_free_all(test_headers);
-        curl_easy_cleanup(test_curl);
-        if (test_response.data) free(test_response.data);
-        
-        // If token is expired, refresh it before upload
-        if (test_res == CURLE_OK && (test_http_code == 401 || test_http_code == 403)) {
-            if (!g_json_mode) stop_spinner(&setup_spinner);
-            printf("\n");
-            print_info("Access token expired. Refreshing...");
-            if (refresh_access_token(&g_tokens) != 0 || save_tokens(&g_tokens) != 0) {
-                print_error("Failed to refresh token. Please re-authenticate with 'cdrive auth login'.");
-                json_object_put(meta_obj);
-                return -1;
-            }
-            print_success("Token refreshed successfully");
-            if (!g_json_mode) start_spinner(&setup_spinner, "Preparing upload...");
-        }
-    }
-
     for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt == 1) {
             // Second attempt, try to refresh the token
-            printf("\n");
-            print_info("Upload failed due to authentication. Attempting to refresh token...");
+            if (!g_json_mode) {
+                printf("\n");
+                print_info("Upload failed due to authentication. Attempting to refresh token...");
+            }
             if (refresh_access_token(&g_tokens) != 0 || save_tokens(&g_tokens) != 0) {
                 print_error("Failed to refresh token. Please re-authenticate with 'cdrive auth login'.");
                 break; // Exit loop, will fail with the previous error code
             }
-            print_info("Token refreshed. Retrying upload...");
+            if (!g_json_mode) {
+                print_info("Token refreshed. Retrying upload...");
+            }
         }
 
         curl = curl_easy_init();
@@ -572,7 +610,11 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
         curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
         if (!g_json_mode) {
@@ -586,7 +628,9 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
         if (attempt == 0 && !g_json_mode) stop_spinner(&setup_spinner);
 
         res = curl_easy_perform(curl);
-        fprintf(stderr, "\r\033[K"); // Clear progress line
+        if (!g_json_mode) {
+            fprintf(stderr, "\r\033[K"); // Clear progress line
+        }
 
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
@@ -669,8 +713,13 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
                     g_last_upload_link[MAX_URL_SIZE - 1] = '\0';
                     
                     if (g_json_mode) {
-                        printf("{\"status\":\"success\",\"file_id\":\"%s\",\"download_link\":\"%s\",\"web_link\":\"%s\"}\n",
-                               file_id, download_link, web_link);
+                        json_object *out = json_object_new_object();
+                        json_object_object_add(out, "status", json_object_new_string("success"));
+                        json_object_object_add(out, "file_id", json_object_new_string(file_id));
+                        json_object_object_add(out, "download_link", json_object_new_string(download_link));
+                        json_object_object_add(out, "web_link", json_object_new_string(web_link));
+                        printf("%s\n", json_object_to_json_string(out));
+                        json_object_put(out);
                     } else {
                         print_success("Upload complete!");
                         printf("Web Link:      %s\n", web_link);
@@ -696,7 +745,6 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
 }
 
 int cdrive_list_files(const char *folder_id) {
-    APIResponse response = {0};
     LoadingSpinner list_spinner = {0};
     
     if (!g_json_mode) {
@@ -710,81 +758,124 @@ int cdrive_list_files(const char *folder_id) {
         return -1;
     }
     
-    // Build URL
-    char url[1024];
     char *escaped_folder = (strcmp(folder_id, "root") == 0) ? strdup("root") : escape_drive_query(folder_id);
     char *encoded_folder = url_encode(escaped_folder ? escaped_folder : folder_id);
-    if (escaped_folder) free(escaped_folder);
-    snprintf(url, sizeof(url), 
-            "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=files(id,name,mimeType,size,modifiedTime)&pageSize=1000", 
-            DRIVE_API_URL, encoded_folder ? encoded_folder : folder_id);
-    if (encoded_folder) free(encoded_folder);
-    
-    int api_result = cdrive_api_get(url, &response);
-    if (!g_json_mode) stop_spinner(&list_spinner);
-    
-    if (api_result != 0) {
-        print_error("Failed to list files. Check authentication or folder ID.");
+    free(escaped_folder);
+    if (!encoded_folder) {
+        if (!g_json_mode) stop_spinner(&list_spinner);
+        print_error("Failed to encode folder ID.");
         return -1;
     }
-    
-    // Parse and display results
-    if (response.data) {
-        json_object *root = json_tokener_parse(response.data);
-        if (root) {
-            json_object *files_array;
-            if (json_object_object_get_ex(root, "files", &files_array) && 
-                json_object_get_type(files_array) == json_type_array) {
-                int num_files = json_object_array_length(files_array);
-                
-                if (g_json_mode) {
-                    printf("[");
-                    for (int i = 0; i < num_files; i++) {
-                        json_object *file_obj = json_object_array_get_idx(files_array, i);
-                        printf("%s", json_object_to_json_string(file_obj));
-                        if (i < num_files - 1) printf(",");
-                    }
-                    printf("]\n");
-                } else {
-                    printf("\n");
-                    if (num_files > 0) {
-                        print_colored("TYPE\tNAME\t\t\t\t\tID\n", COLOR_BOLD);
-                        print_colored("----\t----\t\t\t\t\t--\n", COLOR_BOLD);
 
-                        for (int i = 0; i < num_files; i++) {
-                            json_object *file_obj = json_object_array_get_idx(files_array, i);
-                            json_object *id_obj, *name_obj, *mime_type_obj;
-                            
-                            if (json_object_object_get_ex(file_obj, "id", &id_obj) &&
-                                json_object_object_get_ex(file_obj, "name", &name_obj) &&
-                                json_object_object_get_ex(file_obj, "mimeType", &mime_type_obj)) 
-                            {
-                                const char *mime_type = json_object_get_string(mime_type_obj);
-                                
-                                if (strcmp(mime_type, "application/vnd.google-apps.folder") == 0) {
-                                    print_colored("[DIR] ", COLOR_CYAN);
-                                } else {
-                                    print_colored("[FILE]", COLOR_WHITE);
-                                }
-                                
-                                char display_name[64];
-                                format_display_name(json_object_get_string(name_obj), display_name, sizeof(display_name), 40);
-                                printf("\t%-40.40s\t", display_name);
-                                print_colored(json_object_get_string(id_obj), COLOR_YELLOW);
-                                printf("\n");
-                            }
-                        }
-                        printf("\n");
-                    } else {
-                        print_info("This folder is empty.");
-                    }
+    json_object *all_files = json_object_new_array();
+    char *page_token = NULL;
+    int api_ok = 1;
+
+    for (int page = 0; page < 100; page++) {
+        APIResponse response = {0};
+        char url[4096];
+        if (page_token && page_token[0]) {
+            char *encoded_token = url_encode(page_token);
+            if (!encoded_token) {
+                api_ok = 0;
+                break;
+            }
+            snprintf(url, sizeof(url),
+                    "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=1000&pageToken=%s",
+                    DRIVE_API_URL, encoded_folder, encoded_token);
+            free(encoded_token);
+        } else {
+            snprintf(url, sizeof(url),
+                    "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&pageSize=1000",
+                    DRIVE_API_URL, encoded_folder);
+        }
+
+        if (cdrive_api_get(url, &response) != 0) {
+            api_ok = 0;
+            break;
+        }
+
+        free(page_token);
+        page_token = NULL;
+
+        if (response.data) {
+            json_object *root = json_tokener_parse(response.data);
+            free(response.data);
+            if (!root) {
+                api_ok = 0;
+                break;
+            }
+            json_object *files_array;
+            if (json_object_object_get_ex(root, "files", &files_array) &&
+                json_object_get_type(files_array) == json_type_array) {
+                int count = json_object_array_length(files_array);
+                for (int i = 0; i < count; i++) {
+                    json_object *file_obj = json_object_array_get_idx(files_array, i);
+                    json_object_array_add(all_files, json_object_get(file_obj));
+                }
+            }
+            json_object *next_obj;
+            if (json_object_object_get_ex(root, "nextPageToken", &next_obj)) {
+                const char *next_str = json_object_get_string(next_obj);
+                if (next_str && next_str[0]) {
+                    page_token = strdup(next_str);
                 }
             }
             json_object_put(root);
         }
-        free(response.data);
+
+        if (!page_token) break;
+    }
+
+    free(page_token);
+    free(encoded_folder);
+    if (!g_json_mode) stop_spinner(&list_spinner);
+    
+    if (!api_ok) {
+        json_object_put(all_files);
+        print_error("Failed to list files. Check authentication or folder ID.");
+        return -1;
     }
     
+    int num_files = json_object_array_length(all_files);
+    if (g_json_mode) {
+        printf("%s\n", json_object_to_json_string(all_files));
+    } else {
+        printf("\n");
+        if (num_files > 0) {
+            print_colored("TYPE\tNAME\t\t\t\t\tID\n", COLOR_BOLD);
+            print_colored("----\t----\t\t\t\t\t--\n", COLOR_BOLD);
+
+            for (int i = 0; i < num_files; i++) {
+                json_object *file_obj = json_object_array_get_idx(all_files, i);
+                json_object *id_obj, *name_obj, *mime_type_obj;
+                
+                if (json_object_object_get_ex(file_obj, "id", &id_obj) &&
+                    json_object_object_get_ex(file_obj, "name", &name_obj) &&
+                    json_object_object_get_ex(file_obj, "mimeType", &mime_type_obj)) 
+                {
+                    const char *mime_type = json_object_get_string(mime_type_obj);
+                    
+                    if (mime_type && strcmp(mime_type, "application/vnd.google-apps.folder") == 0) {
+                        print_colored("[DIR] ", COLOR_CYAN);
+                    } else {
+                        print_colored("[FILE]", COLOR_WHITE);
+                    }
+                    
+                    char display_name[64];
+                    format_display_name(json_object_get_string(name_obj), display_name, sizeof(display_name), 40);
+                    printf("\t%-40.40s\t", display_name);
+                    print_colored(json_object_get_string(id_obj), COLOR_YELLOW);
+                    printf("\n");
+                }
+            }
+            printf("\n");
+        } else {
+            print_info("This folder is empty.");
+        }
+    }
+
+    json_object_put(all_files);
     return 0;
 }
 
@@ -829,8 +920,11 @@ int cdrive_create_folder(const char *folder_name, const char *parent_id) {
         curl_easy_setopt(curl, CURLOPT_URL, DRIVE_API_URL);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, json_data);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
         curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
         
@@ -866,8 +960,12 @@ int cdrive_create_folder(const char *folder_name, const char *parent_id) {
                 json_object_object_get_ex(root, "name", &name_obj)) 
             {
                 if (g_json_mode) {
-                    printf("{\"status\":\"success\",\"name\":\"%s\",\"id\":\"%s\"}\n",
-                           json_object_get_string(name_obj), json_object_get_string(id_obj));
+                    json_object *out = json_object_new_object();
+                    json_object_object_add(out, "status", json_object_new_string("success"));
+                    json_object_object_add(out, "name", json_object_new_string(json_object_get_string(name_obj)));
+                    json_object_object_add(out, "id", json_object_new_string(json_object_get_string(id_obj)));
+                    printf("%s\n", json_object_to_json_string(out));
+                    json_object_put(out);
                 } else {
                     printf("\n");
                     print_colored("  Name: ", COLOR_BOLD); printf("%s\n", json_object_get_string(name_obj));

@@ -1,5 +1,10 @@
 #define _GNU_SOURCE
 #include "cdrive.h"
+#ifndef _WIN32
+#include <dirent.h>
+#else
+#include <process.h>
+#endif
 
 // Forward declarations
 static int save_update_cache(const UpdateInfo *update_info);
@@ -48,6 +53,8 @@ static int save_update_cache(const UpdateInfo *update_info) {
     json_object_object_add(cache_obj, "release_date", json_object_new_string(update_info->release_date));
     json_object_object_add(cache_obj, "tag_name", json_object_new_string(update_info->tag_name));
     json_object_object_add(cache_obj, "download_url", json_object_new_string(update_info->download_url));
+    json_object_object_add(cache_obj, "checksums_url", json_object_new_string(update_info->checksums_url));
+    json_object_object_add(cache_obj, "asset_name", json_object_new_string(update_info->asset_name));
     json_object_object_add(cache_obj, "is_newer", json_object_new_boolean(update_info->is_newer));
     
     fprintf(file, "%s\n", json_object_to_json_string_ext(cache_obj, JSON_C_TO_STRING_PRETTY));
@@ -69,7 +76,7 @@ static int load_update_cache(UpdateInfo *update_info) {
     FILE *file = fopen(cache_path, "r");
     if (!file) return -1;
     
-    char buffer[2048];
+    char buffer[4096];
     size_t bytes_read = fread(buffer, 1, sizeof(buffer) - 1, file);
     fclose(file);
     buffer[bytes_read] = '\0';
@@ -115,9 +122,28 @@ static int load_update_cache(UpdateInfo *update_info) {
     }
     
     if (json_object_object_get_ex(root, "download_url", &download_url_obj)) {
-        strncpy(update_info->download_url, json_object_get_string(download_url_obj), 
-                sizeof(update_info->download_url) - 1);
-        update_info->download_url[sizeof(update_info->download_url) - 1] = '\0';
+        const char *val = json_object_get_string(download_url_obj);
+        if (val) {
+            strncpy(update_info->download_url, val, sizeof(update_info->download_url) - 1);
+            update_info->download_url[sizeof(update_info->download_url) - 1] = '\0';
+        }
+    }
+
+    json_object *checksums_url_obj, *asset_name_obj;
+    if (json_object_object_get_ex(root, "checksums_url", &checksums_url_obj)) {
+        const char *val = json_object_get_string(checksums_url_obj);
+        if (val) {
+            strncpy(update_info->checksums_url, val, sizeof(update_info->checksums_url) - 1);
+            update_info->checksums_url[sizeof(update_info->checksums_url) - 1] = '\0';
+        }
+    }
+
+    if (json_object_object_get_ex(root, "asset_name", &asset_name_obj)) {
+        const char *val = json_object_get_string(asset_name_obj);
+        if (val) {
+            strncpy(update_info->asset_name, val, sizeof(update_info->asset_name) - 1);
+            update_info->asset_name[sizeof(update_info->asset_name) - 1] = '\0';
+        }
     }
     
     if (json_object_object_get_ex(root, "is_newer", &is_newer_obj)) {
@@ -429,6 +455,28 @@ int check_for_updates(UpdateInfo *update_info) {
             update_info->version[sizeof(update_info->version) - 1] = '\0';
         }
     }
+
+    // If tag_name is non-semver (e.g., "nightly-abc1234"), try extracting "(vX.Y.Z...)" from release name
+    if (!(update_info->version[0] >= '0' && update_info->version[0] <= '9')) {
+        json_object *name_obj = NULL;
+        if (json_object_object_get_ex(root, "name", &name_obj)) {
+            const char *rel_name = json_object_get_string(name_obj);
+            if (rel_name) {
+                const char *lparen = strchr(rel_name, '(');
+                if (lparen) {
+                    const char *vs = lparen + 1;
+                    if (*vs == 'v' || *vs == 'V') vs++;
+                    if (*vs >= '0' && *vs <= '9') {
+                        const char *rparen = strchr(vs, ')');
+                        size_t vlen = rparen ? (size_t)(rparen - vs) : strlen(vs);
+                        if (vlen >= sizeof(update_info->version)) vlen = sizeof(update_info->version) - 1;
+                        memcpy(update_info->version, vs, vlen);
+                        update_info->version[vlen] = '\0';
+                    }
+                }
+            }
+        }
+    }
     
     if (json_object_object_get_ex(root, "published_at", &published_at_obj)) {
         const char *published_at = json_object_get_string(published_at_obj);
@@ -511,13 +559,24 @@ int check_for_updates(UpdateInfo *update_info) {
                         arch_matches = 1;
                     } else if (strcmp(arch_keyword, "arm64") == 0 && strstr(asset_name, "aarch64")) {
                         arch_matches = 1;
+                    } else if (strcmp(arch_keyword, "armv7") == 0 && strstr(asset_name, "armhf")) {
+                        arch_matches = 1;
                     }
 
-                    if (arch_matches) {
+                    if (arch_matches && !update_info->download_url[0]) {
                         const char *download_url = json_object_get_string(download_url_obj);
                         strncpy(update_info->download_url, download_url, sizeof(update_info->download_url) - 1);
                         update_info->download_url[sizeof(update_info->download_url) - 1] = '\0';
-                        break;
+                        strncpy(update_info->asset_name, asset_name, sizeof(update_info->asset_name) - 1);
+                        update_info->asset_name[sizeof(update_info->asset_name) - 1] = '\0';
+                    }
+                }
+
+                if (strcmp(asset_name, "checksums.txt") == 0 && !update_info->checksums_url[0]) {
+                    const char *cs_url = json_object_get_string(download_url_obj);
+                    if (cs_url) {
+                        strncpy(update_info->checksums_url, cs_url, sizeof(update_info->checksums_url) - 1);
+                        update_info->checksums_url[sizeof(update_info->checksums_url) - 1] = '\0';
                     }
                 }
             }
@@ -592,19 +651,155 @@ static int download_progress_callback(void *clientp, curl_off_t dltotal, curl_of
     return 0;
 }
 
-static void remove_directory_recursive(const char *path) {
-    if (!path || !*path || strchr(path, '"') || strchr(path, '\'') || strchr(path, ';') || strchr(path, '&') || strchr(path, '|')) {
-        return;
-    }
-    if (!strstr(path, "cdrive_")) return;
+static int remove_directory_recursive(const char *path) {
+    if (!path || !*path || !strstr(path, "cdrive_")) return -1;
 
-    char cmd[2048];
 #ifdef _WIN32
-    snprintf(cmd, sizeof(cmd), "rmdir /s /q \"%s\" >nul 2>&1", path);
+    char search_path[1024];
+    snprintf(search_path, sizeof(search_path), "%s\\*", path);
+    WIN32_FIND_DATAA fd;
+    HANDLE hFind = FindFirstFileA(search_path, &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+            char child[1024];
+            snprintf(child, sizeof(child), "%s\\%s", path, fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                remove_directory_recursive(child);
+            } else {
+                DeleteFileA(child);
+            }
+        } while (FindNextFileA(hFind, &fd));
+        FindClose(hFind);
+    }
+    return RemoveDirectoryA(path) ? 0 : -1;
 #else
-    snprintf(cmd, sizeof(cmd), "rm -rf \"%s\"", path);
+    DIR *dir = opendir(path);
+    if (!dir) return -1;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char child[1024];
+        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        struct stat st;
+        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+            remove_directory_recursive(child);
+        } else {
+            unlink(child);
+        }
+    }
+    closedir(dir);
+    return rmdir(path);
 #endif
-    system(cmd);
+}
+
+static int ends_with(const char *str, const char *suffix) {
+    if (!str || !suffix) return 0;
+    size_t slen = strlen(str);
+    size_t xlen = strlen(suffix);
+    if (slen < xlen) return 0;
+    return strcmp(str + slen - xlen, suffix) == 0;
+}
+
+static int verify_download_checksum(const char *checksums_url, const char *asset_name, const char *file_path) {
+    if (!checksums_url || !checksums_url[0]) return 0; // No checksums file published
+
+    APIResponse resp = {0};
+    CURL *curl = curl_easy_init();
+    if (!curl) return -1;
+
+    struct curl_slist *headers = NULL;
+    headers = curl_slist_append(headers, "User-Agent: cdrive/" CDRIVE_VERSION " (+https://github.com/batuhantrkgl/CDrive)");
+
+    curl_easy_setopt(curl, CURLOPT_URL, checksums_url);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_response_callback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+
+    CURLcode res = curl_easy_perform(curl);
+    long http_code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    if (res != CURLE_OK || http_code != 200 || !resp.data) {
+        if (resp.data) free(resp.data);
+        print_error("Failed to download checksums.txt for verification");
+        return -1;
+    }
+
+    char expected[65] = {0};
+    char *line = resp.data;
+    while (*line) {
+        char *eol = strchr(line, '\n');
+        if (eol) *eol = '\0';
+
+        // Format: "<64-hex>  <filename>" or "<64-hex> *<filename>"
+        if (strlen(line) > 65 && (line[64] == ' ' || line[64] == '\t')) {
+            char *fname = line + 64;
+            while (*fname == ' ' || *fname == '\t' || *fname == '*') fname++;
+            size_t flen = strlen(fname);
+            while (flen > 0 && (fname[flen - 1] == '\r' || fname[flen - 1] == ' ' || fname[flen - 1] == '\t')) {
+                fname[--flen] = '\0';
+            }
+            if (strcmp(fname, asset_name) == 0) {
+                memcpy(expected, line, 64);
+                expected[64] = '\0';
+                for (int i = 0; i < 64; i++) {
+                    if (expected[i] >= 'A' && expected[i] <= 'F') expected[i] = (char)(expected[i] + 32);
+                }
+                break;
+            }
+        }
+        if (!eol) break;
+        line = eol + 1;
+    }
+    free(resp.data);
+
+    if (!expected[0]) {
+        print_error("Asset entry not found in checksums.txt");
+        return -1;
+    }
+
+    char actual[65] = {0};
+    if (cdrive_sha256_file(file_path, actual) != 0) {
+        print_error("Failed to compute SHA-256 of downloaded update");
+        return -1;
+    }
+
+    if (!cdrive_ct_equal(expected, actual)) {
+        print_error("SHA-256 checksum mismatch! Aborting update.");
+        fprintf(stderr, "  Expected: %s\n  Actual:   %s\n", expected, actual);
+        return -1;
+    }
+
+    print_success("SHA-256 checksum verified!");
+    return 0;
+}
+
+static int extract_tar_gz(const char *archive_path, const char *dest_dir) {
+#ifdef _WIN32
+    const char *const args[] = {"tar", "-xzf", archive_path, "-C", dest_dir, NULL};
+    return (_spawnvp(_P_WAIT, "tar", args) == 0) ? 0 : -1;
+#else
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *const args[] = {"tar", "-xzf", (char *)archive_path, "-C", (char *)dest_dir, NULL};
+        execvp("tar", args);
+        _exit(127);
+    } else if (pid > 0) {
+        int status = 0;
+        if (waitpid(pid, &status, 0) < 0) return -1;
+        return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+    }
+    return -1;
+#endif
 }
 
 int download_and_install_update(const UpdateInfo *update_info, int auto_install) {
@@ -616,19 +811,22 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         return -1;
     }
 
-    // Validate update version format to prevent command injection
+    // Validate update version format
     for (const char *p = update_info->version; *p; p++) {
         if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '.' || *p == '-' || *p == '_')) {
             print_error("Invalid characters in update version tag");
             return -1;
         }
     }
+
+    const char *url_base = strrchr(update_info->download_url, '/');
+    const char *asset_name = update_info->asset_name[0] ? update_info->asset_name : (url_base ? url_base + 1 : "cdrive");
+    int is_archive = ends_with(asset_name, ".tar.gz") || ends_with(asset_name, ".tgz");
     
     printf("\n");
     print_colored("[*] ", COLOR_YELLOW);
-    printf("Downloading cdrive %s...\n", update_info->version);
+    printf("Downloading cdrive %s (%s)...\n", update_info->version, asset_name);
     
-    // Create temporary file with better naming
     char temp_file[2048];
     char temp_dir[256];
     char extracted_file[1024];
@@ -639,8 +837,12 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
     if (!env_temp) env_temp = "C:\\Windows\\Temp";
     strncpy(temp_dir, env_temp, sizeof(temp_dir) - 1);
     temp_dir[sizeof(temp_dir) - 1] = '\0';
-    snprintf(temp_file, sizeof(temp_file), "%s\\cdrive_%s_%u.tar.gz", temp_dir, update_info->version, (unsigned)GetCurrentProcessId());
-    snprintf(extracted_file, sizeof(extracted_file), "%s\\cdrive_%s_extracted_%u", temp_dir, update_info->version, (unsigned)GetCurrentProcessId());
+    snprintf(extracted_file, sizeof(extracted_file), "%s\\cdrive_update_%u", temp_dir, (unsigned)GetCurrentProcessId());
+    if (mkdir(extracted_file, 0700) != 0) {
+        print_error("Failed to create temporary directory");
+        return -1;
+    }
+    snprintf(temp_file, sizeof(temp_file), "%s\\%s", extracted_file, is_archive ? "update.tar.gz" : asset_name);
 #else
     const char *env_temp = getenv("TMPDIR");
     if (!env_temp) env_temp = "/tmp";
@@ -655,7 +857,7 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
     }
     strncpy(extracted_file, created_dir, sizeof(extracted_file) - 1);
     extracted_file[sizeof(extracted_file) - 1] = '\0';
-    snprintf(temp_file, sizeof(temp_file), "%s/cdrive_%s.tar.gz", extracted_file, update_info->version);
+    snprintf(temp_file, sizeof(temp_file), "%s/%s", extracted_file, is_archive ? "update.tar.gz" : asset_name);
 #endif
     
     // Download file with progress tracking
@@ -675,39 +877,37 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         return -1;
     }
     
-    // Set up progress tracking
     struct DownloadProgress progress = {0};
     progress.last_update = time(NULL);
     progress.has_started = 0;
     
-    // Configure curl for download
     curl_easy_setopt(curl, CURLOPT_URL, update_info->download_url);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, fp);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 600L); // 10 minute timeout for downloads
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 600L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, download_progress_callback);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress);
     
-    // Add user agent and other headers
     struct curl_slist *headers = NULL;
     headers = curl_slist_append(headers, "User-Agent: cdrive/" CDRIVE_VERSION " (+https://github.com/batuhantrkgl/CDrive)");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     
     CURLcode res = curl_easy_perform(curl);
-    
-    printf("\n"); // Newline after progress bar is complete
+    printf("\n");
 
-    // Check HTTP status
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
     
-    fclose(fp);
+    int close_err = fclose(fp);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
     
-    if (res != CURLE_OK || http_code != 200) {
+    if (res != CURLE_OK || http_code != 200 || close_err != 0) {
         print_error("Download failed");
         if (res == CURLE_OPERATION_TIMEDOUT) {
             printf("Download timed out. Please try again with a better connection.\n");
@@ -715,10 +915,9 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
             printf("Download URL not found. The release might have been moved.\n");
         } else if (http_code != 200) {
             printf("HTTP error: %ld\n", http_code);
-        } else {
+        } else if (res != CURLE_OK) {
             printf("Network error: %s\n", curl_easy_strerror(res));
         }
-        unlink(temp_file);
         remove_directory_recursive(extracted_file);
         return -1;
     }
@@ -726,9 +925,8 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
     // Verify file size
     struct stat file_stat;
     if (stat(temp_file, &file_stat) == 0) {
-        if (file_stat.st_size < 1024) { // Less than 1KB is suspicious
+        if (file_stat.st_size < 1024) {
             print_error("Downloaded file is too small. Download may have failed.");
-            unlink(temp_file);
             remove_directory_recursive(extracted_file);
             return -1;
         }
@@ -741,62 +939,48 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         }
     } else {
         print_error("Could not verify downloaded file");
-        unlink(temp_file);
         remove_directory_recursive(extracted_file);
         return -1;
     }
-    
-    // Extract the tar.gz file
-    printf("\n");
-    print_colored("[*] ", COLOR_YELLOW);
-    printf("Extracting archive...\n");
-    
-    // Ensure extraction directory exists
-    struct stat st;
-    if (stat(extracted_file, &st) != 0) {
-        if (mkdir(extracted_file, 0755) != 0) {
-            print_error("Failed to create extraction directory");
-            unlink(temp_file);
+
+    // Verify SHA-256 checksum if checksums.txt is available
+    if (update_info->checksums_url[0]) {
+        if (verify_download_checksum(update_info->checksums_url, asset_name, temp_file) != 0) {
             remove_directory_recursive(extracted_file);
             return -1;
         }
     }
-    
-    // Extract using tar command
-    char extract_cmd[4096];
-    snprintf(extract_cmd, sizeof(extract_cmd), "tar -xzf \"%s\" -C \"%s\"", temp_file, extracted_file);
-    
-    int extract_result = system(extract_cmd);
-    if (extract_result != 0) {
-        print_error("Failed to extract archive");
-        printf("Command: %s\n", extract_cmd);
-        unlink(temp_file);
-        remove_directory_recursive(extracted_file);
-        return -1;
-    }
-    
-    // Find the extracted binary
+
     char binary_path[2048];
+    if (is_archive) {
+        printf("\n");
+        print_colored("[*] ", COLOR_YELLOW);
+        printf("Extracting archive...\n");
+
+        if (extract_tar_gz(temp_file, extracted_file) != 0) {
+            print_error("Failed to extract archive");
+            remove_directory_recursive(extracted_file);
+            return -1;
+        }
+
 #ifdef _WIN32
-    snprintf(binary_path, sizeof(binary_path), "%s\\cdrive.exe", extracted_file);
-    if (access(binary_path, F_OK) != 0) {
-        snprintf(binary_path, sizeof(binary_path), "%s\\cdrive", extracted_file);
-    }
+        snprintf(binary_path, sizeof(binary_path), "%s\\cdrive.exe", extracted_file);
+        if (access(binary_path, F_OK) != 0) {
+            snprintf(binary_path, sizeof(binary_path), "%s\\cdrive", extracted_file);
+        }
 #else
-    snprintf(binary_path, sizeof(binary_path), "%s/cdrive", extracted_file);
+        snprintf(binary_path, sizeof(binary_path), "%s/cdrive", extracted_file);
 #endif
-    
-    // Check if binary exists
-    if (access(binary_path, F_OK) != 0) {
-        print_error("Extracted binary not found");
-        printf("Expected location: %s\n", binary_path);
-        unlink(temp_file);
-        // Clean up extraction directory
-        remove_directory_recursive(extracted_file);
-        return -1;
+        if (access(binary_path, F_OK) != 0) {
+            print_error("Extracted binary not found");
+            printf("Expected location: %s\n", binary_path);
+            remove_directory_recursive(extracted_file);
+            return -1;
+        }
+        print_success("Archive extracted successfully!");
+    } else {
+        snprintf(binary_path, sizeof(binary_path), "%s", temp_file);
     }
-    
-    print_success("Archive extracted successfully!");
     
     if (auto_install) {
         printf("\n");
@@ -804,7 +988,7 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         printf("Installing update...\n");
         
         // Get current executable path
-        char current_exe[512];
+        char current_exe[1024];
         int found_exe = 0;
         
 #ifdef _WIN32
@@ -814,7 +998,7 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
 #elif defined(__APPLE__)
         uint32_t size = sizeof(current_exe);
         if (_NSGetExecutablePath(current_exe, &size) == 0) {
-            char real_path[512];
+            char real_path[1024];
             if (realpath(current_exe, real_path)) {
                 strncpy(current_exe, real_path, sizeof(current_exe) - 1);
                 current_exe[sizeof(current_exe) - 1] = '\0';
@@ -832,28 +1016,20 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         if (!found_exe) {
             print_warning("Could not determine current executable path");
             print_colored("[*] ", COLOR_CYAN);
-            printf("Extracted binary: %s\n", binary_path);
+            printf("Downloaded binary: %s\n", binary_path);
             printf("Please install manually by replacing your cdrive binary.\n");
-            return 0;
+            return 1;
         }
         
-        // Check if we have write permission to the directory and file
 #ifdef _WIN32
-        // On Windows, we'll try the operation and handle errors
-        int has_permission = 1; // Assume we have permission on Windows
+        int has_permission = 1;
 #else
         int has_permission = 0;
-        
-        // Check if running as root
-        if (geteuid() == 0) {
+        if (geteuid() == 0 || access(current_exe, W_OK) == 0) {
             has_permission = 1;
         } else {
-            // Check write access to the file
-            if (access(current_exe, W_OK) == 0) {
-                has_permission = 1;
-            } else {
-                // Check write access to the directory containing the file
-                char *dir_path = strdup(current_exe);
+            char *dir_path = strdup(current_exe);
+            if (dir_path) {
                 char *last_slash = strrchr(dir_path, '/');
                 if (last_slash) {
                     if (last_slash == dir_path) {
@@ -873,7 +1049,7 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
         if (!has_permission) {
             print_warning("Permission denied for automatic installation");
             print_colored("[*] ", COLOR_CYAN);
-            printf("Extracted binary: %s\n", binary_path);
+            printf("Downloaded binary: %s\n", binary_path);
             print_colored("[*] ", COLOR_CYAN);
             printf("To install manually:\n");
 #ifdef _WIN32
@@ -882,34 +1058,29 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
             printf("  sudo mv \"%s\" \"%s\"\n", binary_path, current_exe);
             printf("  sudo chmod +x \"%s\"\n", current_exe);
 #endif
-            return 1; // Return 1 indicating download/extraction succeeded but manual installation is required
+            return 1;
         }
         
-        // Create backup
-        char backup_file[600];
-        snprintf(backup_file, sizeof(backup_file), "%s.backup.%lld", current_exe, (long long)time(NULL));
+        // Reuse a single backup path instead of accumulating timestamped backups
+        char backup_file[1032];
+        snprintf(backup_file, sizeof(backup_file), "%s.bak", current_exe);
         
-        // Perform installation
         int install_success = 0;
         
 #ifdef _WIN32
-        // Windows installation: rename running exe first, then copy new binary
         if (MoveFileEx(current_exe, backup_file, MOVEFILE_REPLACE_EXISTING) && 
             CopyFile(binary_path, current_exe, FALSE)) {
             install_success = 1;
         } else {
-            // Rollback if CopyFile failed
             MoveFileEx(backup_file, current_exe, MOVEFILE_REPLACE_EXISTING);
         }
 #else
-        // Unix/Linux installation
         if (rename(current_exe, backup_file) == 0) {
             if (rename(binary_path, current_exe) == 0) {
                 if (chmod(current_exe, 0755) == 0) {
                     install_success = 1;
                 }
             } else {
-                // Cross-device link (EXDEV) or rename failure: fall back to copying bytes
                 FILE *src_f = fopen(binary_path, "rb");
                 FILE *dst_f = fopen(current_exe, "wb");
                 if (src_f && dst_f) {
@@ -934,7 +1105,6 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
                 }
 
                 if (!install_success) {
-                    // Rollback backup file to current_exe so binary is preserved!
                     rename(backup_file, current_exe);
                 }
             }
@@ -947,20 +1117,15 @@ int download_and_install_update(const UpdateInfo *update_info, int auto_install)
             printf("cdrive %s is now ready to use\n", update_info->version);
             print_colored("[*] ", COLOR_CYAN);
             printf("Previous version backed up as: %s\n", backup_file);
-            
-            // Clean up temp files
-            unlink(temp_file);
             remove_directory_recursive(extracted_file);
         } else {
             print_error("Installation failed");
-            print_colored("[*] ", COLOR_CYAN);
-            printf("Extracted binary: %s\n", binary_path);
-            printf("Manual installation required.\n");
-            return -1; // Return error code for installation failure
+            remove_directory_recursive(extracted_file);
+            return -1;
         }
     } else {
         print_colored("[*] ", COLOR_CYAN);
-        printf("Extracted binary: %s\n", binary_path);
+        printf("Downloaded binary: %s\n", binary_path);
         print_colored("[*] ", COLOR_CYAN);
         printf("To install manually, replace your current cdrive binary with this file.\n");
     }

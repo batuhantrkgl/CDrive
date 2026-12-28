@@ -256,13 +256,11 @@ void print_success(const char *message) {
 }
 
 void print_error(const char *message) {
-    print_colored("[!] ", COLOR_RED);
-    printf("%s\n", message);
+    fprintf(stderr, "%s[!] %s%s\n", COLOR_RED, COLOR_RESET, message);
 }
 
 void print_warning(const char *message) {
-    print_colored("[!] ", COLOR_YELLOW);
-    printf("%s\n", message);
+    fprintf(stderr, "%s[!] %s%s\n", COLOR_YELLOW, COLOR_RESET, message);
 }
 
 void print_info(const char *message) {
@@ -349,7 +347,7 @@ static int interactive_credential_setup(void) {
         print_error("Failed to read client ID");
         return -1;
     }
-    client_id[strcspn(client_id, "\n")] = 0; // Remove newline
+    client_id[strcspn(client_id, "\r\n")] = 0; // Remove newline
     
     // Ask for Client Secret with echo disabled
     printf("%s? Client Secret (hidden):%s ", COLOR_CYAN, COLOR_RESET);
@@ -415,6 +413,97 @@ static int interactive_credential_setup(void) {
     return 0;
 }
 
+static char *read_file_alloc(const char *path, size_t max_bytes) {
+    FILE *file = fopen(path, "r");
+    if (!file) return NULL;
+
+    size_t cap = 4096;
+    if (cap > max_bytes) cap = max_bytes;
+    char *buf = malloc(cap + 1);
+    if (!buf) {
+        fclose(file);
+        return NULL;
+    }
+
+    size_t total = 0;
+    while (total < max_bytes) {
+        if (total + 1024 > cap) {
+            size_t new_cap = cap * 2;
+            if (new_cap > max_bytes) new_cap = max_bytes;
+            if (new_cap <= cap) break;
+            char *tmp = realloc(buf, new_cap + 1);
+            if (!tmp) {
+                free(buf);
+                fclose(file);
+                return NULL;
+            }
+            buf = tmp;
+            cap = new_cap;
+        }
+        size_t chunk = cap - total;
+        size_t n = fread(buf + total, 1, chunk, file);
+        total += n;
+        if (n < chunk) break;
+    }
+
+    int err = ferror(file);
+    fclose(file);
+    if (err) {
+        free(buf);
+        return NULL;
+    }
+    buf[total] = '\0';
+    return buf;
+}
+
+static int get_query_param(const char *query, const char *key, char *out, size_t out_size) {
+    if (!query || !key || !out || out_size == 0) return 0;
+    size_t key_len = strlen(key);
+    const char *p = query;
+
+    while (*p) {
+        if (strncmp(p, key, key_len) == 0 && p[key_len] == '=') {
+            const char *val = p + key_len + 1;
+            const char *end = strchr(val, '&');
+            size_t val_len = end ? (size_t)(end - val) : strlen(val);
+            if (val_len >= out_size) val_len = out_size - 1;
+            memcpy(out, val, val_len);
+            out[val_len] = '\0';
+            return 1;
+        }
+        const char *next = strchr(p, '&');
+        if (!next) break;
+        p = next + 1;
+    }
+    return 0;
+}
+
+static int extract_request_query(const char *http_req, char *query_out, size_t out_size) {
+    if (!http_req || !query_out || out_size == 0) return 0;
+    query_out[0] = '\0';
+
+    const char *line_end = strstr(http_req, "\r\n");
+    if (!line_end) line_end = strchr(http_req, '\n');
+    size_t line_len = line_end ? (size_t)(line_end - http_req) : strlen(http_req);
+    if (line_len < 10) return 0;
+
+    // Require "GET /..." request line
+    if (strncmp(http_req, "GET ", 4) != 0) return 0;
+    const char *target = http_req + 4;
+    const char *target_end = memchr(target, ' ', line_len - 4);
+    if (!target_end) return 0;
+
+    const char *qmark = memchr(target, '?', (size_t)(target_end - target));
+    if (!qmark) return 0;
+
+    const char *query = qmark + 1;
+    size_t qlen = (size_t)(target_end - query);
+    if (qlen >= out_size) qlen = out_size - 1;
+    memcpy(query_out, query, qlen);
+    query_out[qlen] = '\0';
+    return 1;
+}
+
 int load_client_credentials(ClientCredentials *creds) {
     char config_path[MAX_PATH_SIZE];
     const char *home_dir = getenv(HOME_ENV);
@@ -425,26 +514,22 @@ int load_client_credentials(ClientCredentials *creds) {
     
     snprintf(config_path, sizeof(config_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, CLIENT_ID_FILE);
     
-    FILE *file = fopen(config_path, "r");
-    if (!file) {
+    char *buffer = read_file_alloc(config_path, 65536);
+    if (!buffer) {
         // Try interactive setup first
         if (interactive_credential_setup() != 0) {
             return -1;
         }
         // Now try to open the file again after interactive setup
-        file = fopen(config_path, "r");
-        if (!file) {
+        buffer = read_file_alloc(config_path, 65536);
+        if (!buffer) {
             print_error("Failed to load credentials after setup");
             return -1;
         }
     }
     
-    char buffer[2048];
-    size_t bytes_read = fread(buffer, 1, sizeof(buffer) - 1, file);
-    fclose(file);
-    buffer[bytes_read] = '\0';
-    
     json_object *root = json_tokener_parse(buffer);
+    free(buffer);
     if (!root) {
         print_error("Error parsing client credentials file");
         return -1;
@@ -577,7 +662,7 @@ static int open_browser_url(const char *url) {
 #endif
 }
 
-int start_local_server(char *auth_code, size_t max_code_len, const char *auth_url, int open_browser) {
+int start_local_server(char *auth_code, size_t max_code_len, const char *auth_url, int open_browser, const char *expected_state) {
     cdrive_socket_t server_fd, new_socket;
     struct sockaddr_in address;
     int opt = 1;
@@ -713,18 +798,20 @@ int start_local_server(char *auth_code, size_t max_code_len, const char *auth_ur
         }
         buffer[bytes_read] = '\0';
 
-        // Check if user denied or cancelled authorization
-        char *error_start = strstr(buffer, "error=");
-        if (error_start) {
-            error_start += 6;
-            char *error_end = strchr(error_start, '&');
-            if (!error_end) error_end = strchr(error_start, ' ');
-            size_t err_len = error_end ? (size_t)(error_end - error_start) : strlen(error_start);
-            char err_buf[128];
-            if (err_len >= sizeof(err_buf)) err_len = sizeof(err_buf) - 1;
-            memcpy(err_buf, error_start, err_len);
-            err_buf[err_len] = '\0';
+        // Parse only the GET request line query string (never match headers/referer)
+        char query[4096];
+        if (!extract_request_query(buffer, query, sizeof(query))) {
+            const char *noop_resp = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+            cdrive_socket_write(new_socket, noop_resp, (int)strlen(noop_resp));
+            cdrive_socket_close(new_socket);
+            continue;
+        }
 
+        // Check if user denied or cancelled authorization
+        char err_raw[256];
+        if (get_query_param(query, "error", err_raw, sizeof(err_raw))) {
+            char *decoded_err = url_decode(err_raw);
+            const char *err_msg = decoded_err ? decoded_err : err_raw;
             const char *error_html =
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n"
                 "<!DOCTYPE html><html><body><h1>Authentication Cancelled</h1>"
@@ -734,21 +821,42 @@ int start_local_server(char *auth_code, size_t max_code_len, const char *auth_ur
 
             if (open_browser) stop_spinner(&spinner);
             print_error("Authorization was denied or cancelled");
-            fprintf(stderr, "Reason: %s\n", err_buf);
+            fprintf(stderr, "Reason: %s\n", err_msg);
+            if (decoded_err) free(decoded_err);
             break;
         }
 
-        // Parse authorization code from request
-        char *code_start = strstr(buffer, "code=");
-        if (code_start) {
-            code_start += 5; // Skip "code="
-            char *code_end = strchr(code_start, '&');
-            if (!code_end) code_end = strchr(code_start, ' ');
-            size_t code_len = code_end ? (size_t)(code_end - code_start) : strlen(code_start);
-            char raw_code[1024];
-            if (code_len >= sizeof(raw_code)) code_len = sizeof(raw_code) - 1;
-            memcpy(raw_code, code_start, code_len);
-            raw_code[code_len] = '\0';
+        // Parse authorization code from query string
+        char raw_code[2048];
+        if (get_query_param(query, "code", raw_code, sizeof(raw_code))) {
+            if (expected_state && expected_state[0] != '\0') {
+                char raw_state[256];
+                if (!get_query_param(query, "state", raw_state, sizeof(raw_state))) {
+                    const char *bad_req =
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n"
+                        "<!DOCTYPE html><html><body><h1>Authentication Failed</h1>"
+                        "<p>Missing OAuth state parameter.</p></body></html>";
+                    cdrive_socket_write(new_socket, bad_req, (int)strlen(bad_req));
+                    cdrive_socket_close(new_socket);
+                    if (open_browser) stop_spinner(&spinner);
+                    print_error("OAuth callback rejected: missing state parameter.");
+                    break;
+                }
+                char *decoded_state = url_decode(raw_state);
+                int state_ok = cdrive_ct_equal(decoded_state ? decoded_state : raw_state, expected_state);
+                if (decoded_state) free(decoded_state);
+                if (!state_ok) {
+                    const char *bad_req =
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n"
+                        "<!DOCTYPE html><html><body><h1>Authentication Failed</h1>"
+                        "<p>Invalid OAuth state parameter (possible CSRF attempt).</p></body></html>";
+                    cdrive_socket_write(new_socket, bad_req, (int)strlen(bad_req));
+                    cdrive_socket_close(new_socket);
+                    if (open_browser) stop_spinner(&spinner);
+                    print_error("OAuth callback rejected: state mismatch.");
+                    break;
+                }
+            }
 
             char *decoded_code = url_decode(raw_code);
             const char *final_code = decoded_code ? decoded_code : raw_code;
@@ -801,7 +909,7 @@ char *url_decode(const char *str) {
     return result;
 }
 
-static int exchange_code_for_tokens(const char *auth_code, OAuthTokens *tokens) {
+static int exchange_code_for_tokens(const char *auth_code, const char *code_verifier, OAuthTokens *tokens) {
     CURL *curl;
     CURLcode res;
     APIResponse response = {0};
@@ -817,27 +925,49 @@ static int exchange_code_for_tokens(const char *auth_code, OAuthTokens *tokens) 
     char *encoded_client_id = url_encode(g_client_creds.client_id);
     char *encoded_client_secret = url_encode(g_client_creds.client_secret);
     char *encoded_redirect = url_encode(REDIRECT_URI);
+    char *encoded_verifier = (code_verifier && code_verifier[0]) ? url_encode(code_verifier) : strdup("");
     
-    if (!encoded_code || !encoded_client_id || !encoded_client_secret || !encoded_redirect) {
+    if (!encoded_code || !encoded_client_id || !encoded_client_secret || !encoded_redirect || !encoded_verifier) {
         print_error("Error encoding parameters");
-        if (encoded_code) free(encoded_code);
-        if (encoded_client_id) free(encoded_client_id);
-        if (encoded_client_secret) free(encoded_client_secret);
-        if (encoded_redirect) free(encoded_redirect);
+        free(encoded_code);
+        free(encoded_client_id);
+        free(encoded_client_secret);
+        free(encoded_redirect);
+        free(encoded_verifier);
         curl_easy_cleanup(curl);
         return -1;
     }
     
-    // Prepare POST data
-    char post_data[2048];
-    snprintf(post_data, sizeof(post_data),
-        "code=%s&client_id=%s&client_secret=%s&redirect_uri=%s&grant_type=authorization_code",
-        encoded_code, encoded_client_id, encoded_client_secret, encoded_redirect);
+    // Prepare POST data dynamically to avoid truncation
+    size_t post_len = strlen(encoded_code) + strlen(encoded_client_id) +
+                      strlen(encoded_client_secret) + strlen(encoded_redirect) +
+                      strlen(encoded_verifier) + 128;
+    char *post_data = malloc(post_len);
+    if (!post_data) {
+        print_error("Error allocating memory for token exchange");
+        free(encoded_code);
+        free(encoded_client_id);
+        free(encoded_client_secret);
+        free(encoded_redirect);
+        free(encoded_verifier);
+        curl_easy_cleanup(curl);
+        return -1;
+    }
+    if (encoded_verifier[0]) {
+        snprintf(post_data, post_len,
+            "code=%s&client_id=%s&client_secret=%s&redirect_uri=%s&code_verifier=%s&grant_type=authorization_code",
+            encoded_code, encoded_client_id, encoded_client_secret, encoded_redirect, encoded_verifier);
+    } else {
+        snprintf(post_data, post_len,
+            "code=%s&client_id=%s&client_secret=%s&redirect_uri=%s&grant_type=authorization_code",
+            encoded_code, encoded_client_id, encoded_client_secret, encoded_redirect);
+    }
     
     free(encoded_code);
     free(encoded_client_id);
     free(encoded_client_secret);
     free(encoded_redirect);
+    free(encoded_verifier);
     
     // Set curl options
     curl_easy_setopt(curl, CURLOPT_URL, OAUTH_TOKEN_URL);
@@ -846,12 +976,15 @@ static int exchange_code_for_tokens(const char *auth_code, OAuthTokens *tokens) 
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     
     print_colored("[>] ", COLOR_BLUE);
     printf("Exchanging authorization code for access tokens...\n");
     
     // Perform request
     res = curl_easy_perform(curl);
+    free(post_data);
     
     // Check HTTP status code
     long http_code = 0;
@@ -961,9 +1094,19 @@ int refresh_access_token(OAuthTokens *tokens) {
         return -1;
     }
 
-    // Prepare POST data
-    char post_data[2048];
-    snprintf(post_data, sizeof(post_data),
+    // Prepare POST data dynamically to avoid truncation with large tokens
+    size_t post_len = strlen(encoded_client_id) + strlen(encoded_client_secret) +
+                      strlen(encoded_refresh_token) + 128;
+    char *post_data = malloc(post_len);
+    if (!post_data) {
+        print_error("Error allocating memory for token refresh");
+        free(encoded_client_id);
+        free(encoded_client_secret);
+        free(encoded_refresh_token);
+        curl_easy_cleanup(curl);
+        return -1;
+    }
+    snprintf(post_data, post_len,
         "client_id=%s&client_secret=%s&refresh_token=%s&grant_type=refresh_token",
         encoded_client_id, encoded_client_secret, encoded_refresh_token);
 
@@ -978,9 +1121,12 @@ int refresh_access_token(OAuthTokens *tokens) {
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
 
     // Perform request
     res = curl_easy_perform(curl);
+    free(post_data);
 
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
@@ -1016,7 +1162,10 @@ int refresh_access_token(OAuthTokens *tokens) {
 
 int cdrive_auth_login(int headless) {
     char auth_url[MAX_URL_SIZE];
-    char auth_code[256] = {0};
+    char auth_code[2048] = {0};
+    char oauth_state[64] = {0};
+    char code_verifier[64] = {0};
+    char code_challenge[64] = {0};
     OAuthTokens tokens = {0};
 
     printf("\n");
@@ -1060,6 +1209,23 @@ int cdrive_auth_login(int headless) {
     print_colored("[*] ", COLOR_BLUE);
     printf("Starting Google Drive authentication...\n\n");
 
+    // Generate OAuth2 state (CSRF protection) and PKCE S256 verifier/challenge
+    uint8_t state_rand[32];
+    uint8_t verifier_rand[32];
+    uint8_t challenge_hash[32];
+    if (cdrive_random_bytes(state_rand, sizeof(state_rand)) != 0 ||
+        cdrive_random_bytes(verifier_rand, sizeof(verifier_rand)) != 0 ||
+        cdrive_base64url_encode(state_rand, sizeof(state_rand), oauth_state, sizeof(oauth_state)) != 0 ||
+        cdrive_base64url_encode(verifier_rand, sizeof(verifier_rand), code_verifier, sizeof(code_verifier)) != 0) {
+        print_error("Failed to generate secure OAuth parameters");
+        return -1;
+    }
+    cdrive_sha256((const uint8_t *)code_verifier, strlen(code_verifier), challenge_hash);
+    if (cdrive_base64url_encode(challenge_hash, sizeof(challenge_hash), code_challenge, sizeof(code_challenge)) != 0) {
+        print_error("Failed to encode PKCE challenge");
+        return -1;
+    }
+
     // URL encode parameters
     char *encoded_client_id = url_encode(g_client_creds.client_id);
     char *encoded_redirect = url_encode(REDIRECT_URI);
@@ -1073,14 +1239,19 @@ int cdrive_auth_login(int headless) {
         return -1;
     }
 
-    // Build authorization URL
-    snprintf(auth_url, sizeof(auth_url),
-        "%s?client_id=%s&redirect_uri=%s&scope=%s&response_type=code&access_type=offline&prompt=consent",
-        OAUTH_AUTH_URL, encoded_client_id, encoded_redirect, encoded_scope);
+    // Build authorization URL with state and PKCE S256
+    int url_len = snprintf(auth_url, sizeof(auth_url),
+        "%s?client_id=%s&redirect_uri=%s&scope=%s&response_type=code&access_type=offline&prompt=consent&state=%s&code_challenge=%s&code_challenge_method=S256",
+        OAUTH_AUTH_URL, encoded_client_id, encoded_redirect, encoded_scope, oauth_state, code_challenge);
 
     free(encoded_client_id);
     free(encoded_redirect);
     free(encoded_scope);
+
+    if (url_len < 0 || (size_t)url_len >= sizeof(auth_url)) {
+        print_error("Authorization URL exceeded buffer size");
+        return -1;
+    }
 
     if (headless) {
         print_warning("Running in headless mode. Please follow the instructions below.");
@@ -1097,21 +1268,21 @@ int cdrive_auth_login(int headless) {
             print_error("Failed to read the redirected URL.");
             return -1;
         }
-        redirected_url[strcspn(redirected_url, "\n")] = 0; // Remove newline
+        redirected_url[strcspn(redirected_url, "\r\n")] = 0; // Remove newline
 
-        char *code_start = strstr(redirected_url, "code=");
-        if (code_start) {
-            code_start += 5; // Skip "code="
-            char *code_end = strchr(code_start, '&');
-            if (!code_end) {
-                code_end = strchr(code_start, ' ');
+        const char *qmark = strchr(redirected_url, '?');
+        char raw_code[2048];
+        if (qmark && get_query_param(qmark + 1, "code", raw_code, sizeof(raw_code))) {
+            char raw_state[256];
+            if (get_query_param(qmark + 1, "state", raw_state, sizeof(raw_state))) {
+                char *decoded_state = url_decode(raw_state);
+                int state_ok = cdrive_ct_equal(decoded_state ? decoded_state : raw_state, oauth_state);
+                if (decoded_state) free(decoded_state);
+                if (!state_ok) {
+                    print_error("OAuth state mismatch. Aborting login.");
+                    return -1;
+                }
             }
-            size_t code_len = code_end ? (size_t)(code_end - code_start) : strlen(code_start);
-            char raw_code[1024];
-            if (code_len >= sizeof(raw_code)) code_len = sizeof(raw_code) - 1;
-            memcpy(raw_code, code_start, code_len);
-            raw_code[code_len] = '\0';
-
             char *decoded_code = url_decode(raw_code);
             const char *final_code = decoded_code ? decoded_code : raw_code;
             strncpy(auth_code, final_code, sizeof(auth_code) - 1);
@@ -1139,7 +1310,7 @@ int cdrive_auth_login(int headless) {
         printf(" to open Google's authorization page in your browser...\n\n");
 
         // Wait for user to press Enter
-        getchar();
+        (void)getchar();
 
         // Start local server to receive callback FIRST
         print_colored("[*] ", COLOR_BLUE);
@@ -1154,7 +1325,7 @@ int cdrive_auth_login(int headless) {
 #ifdef _WIN32
         // Windows: Use simple synchronous approach (no fork)
         // Start server and wait for callback (spinner is handled inside start_local_server)
-        if (start_local_server(auth_code, sizeof(auth_code), auth_url, 1) != 0) {
+        if (start_local_server(auth_code, sizeof(auth_code), auth_url, 1, oauth_state) != 0) {
             print_error("Failed to receive authorization callback");
             cleanup_winsock();
             return -1;
@@ -1176,12 +1347,18 @@ int cdrive_auth_login(int headless) {
             // Child process - run the server
             close(pipefd[0]); // Close read end in child
 
-            char temp_auth_code[256] = {0};
-            int result = start_local_server(temp_auth_code, sizeof(temp_auth_code), auth_url, 0);
+            char temp_auth_code[2048] = {0};
+            int result = start_local_server(temp_auth_code, sizeof(temp_auth_code), auth_url, 0, oauth_state);
 
             if (result == 0 && strlen(temp_auth_code) > 0) {
                 // Send the auth code to parent via pipe
-                write(pipefd[1], temp_auth_code, strlen(temp_auth_code));
+                size_t to_write = strlen(temp_auth_code);
+                size_t written = 0;
+                while (written < to_write) {
+                    ssize_t n = write(pipefd[1], temp_auth_code + written, to_write - written);
+                    if (n <= 0) break;
+                    written += (size_t)n;
+                }
             }
 
             close(pipefd[1]);
@@ -1263,7 +1440,7 @@ int cdrive_auth_login(int headless) {
             start_spinner(&auth_spinner, "Waiting for authentication callback...");
 
             // Start local server to receive callback without re-opening browser
-            if (start_local_server(auth_code, sizeof(auth_code), auth_url, 0) != 0) {
+            if (start_local_server(auth_code, sizeof(auth_code), auth_url, 0, oauth_state) != 0) {
                 stop_spinner(&auth_spinner);
                 print_error("Failed to receive authorization callback");
                 cleanup_winsock();
@@ -1284,8 +1461,8 @@ int cdrive_auth_login(int headless) {
 
     print_success("Authorization code received");
 
-    // Exchange code for tokens
-    if (exchange_code_for_tokens(auth_code, &tokens) != 0) {
+    // Exchange code for tokens (with PKCE verifier)
+    if (exchange_code_for_tokens(auth_code, code_verifier, &tokens) != 0) {
         print_error("Failed to exchange authorization code for tokens");
         return -1;
     }
@@ -1341,23 +1518,22 @@ int save_tokens(const OAuthTokens *tokens) {
 }
 
 int load_tokens(OAuthTokens *tokens) {
+    if (!tokens) return -1;
+    memset(tokens, 0, sizeof(*tokens));
+
     char token_path[MAX_PATH_SIZE];
     const char *home_dir = getenv(HOME_ENV);
     if (!home_dir) return -1;
     
     snprintf(token_path, sizeof(token_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, TOKEN_FILE);
     
-    FILE *file = fopen(token_path, "r");
-    if (!file) {
+    char *buffer = read_file_alloc(token_path, 65536);
+    if (!buffer) {
         return -1;
     }
     
-    char buffer[2048];
-    size_t bytes_read = fread(buffer, 1, sizeof(buffer) - 1, file);
-    fclose(file);
-    buffer[bytes_read] = '\0';
-    
     json_object *root = json_tokener_parse(buffer);
+    free(buffer);
     if (!root) {
         return -1;
     }
@@ -1365,18 +1541,27 @@ int load_tokens(OAuthTokens *tokens) {
     json_object *access_token_obj, *refresh_token_obj, *token_type_obj, *expires_in_obj;
     
     if (json_object_object_get_ex(root, "access_token", &access_token_obj)) {
-        strncpy(tokens->access_token, json_object_get_string(access_token_obj), 
-                sizeof(tokens->access_token) - 1);
+        const char *val = json_object_get_string(access_token_obj);
+        if (val) {
+            strncpy(tokens->access_token, val, sizeof(tokens->access_token) - 1);
+            tokens->access_token[sizeof(tokens->access_token) - 1] = '\0';
+        }
     }
     
     if (json_object_object_get_ex(root, "refresh_token", &refresh_token_obj)) {
-        strncpy(tokens->refresh_token, json_object_get_string(refresh_token_obj), 
-                sizeof(tokens->refresh_token) - 1);
+        const char *val = json_object_get_string(refresh_token_obj);
+        if (val) {
+            strncpy(tokens->refresh_token, val, sizeof(tokens->refresh_token) - 1);
+            tokens->refresh_token[sizeof(tokens->refresh_token) - 1] = '\0';
+        }
     }
     
     if (json_object_object_get_ex(root, "token_type", &token_type_obj)) {
-        strncpy(tokens->token_type, json_object_get_string(token_type_obj), 
-                sizeof(tokens->token_type) - 1);
+        const char *val = json_object_get_string(token_type_obj);
+        if (val) {
+            strncpy(tokens->token_type, val, sizeof(tokens->token_type) - 1);
+            tokens->token_type[sizeof(tokens->token_type) - 1] = '\0';
+        }
     }
     
     if (json_object_object_get_ex(root, "expires_in", &expires_in_obj)) {
@@ -1384,7 +1569,7 @@ int load_tokens(OAuthTokens *tokens) {
     }
     
     json_object_put(root);
-    return 0;
+    return tokens->access_token[0] ? 0 : -1;
 }
 
 int get_user_info(char *user_name, size_t name_size) {

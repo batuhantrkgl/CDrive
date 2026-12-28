@@ -6,6 +6,8 @@
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
     #endif
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
 #endif
 
 #include <stdio.h>
@@ -18,12 +20,11 @@
 #include <json-c/json.h>
 #include "download.h"
 #include "compat.h"
+#include "sha256.h"
 
 // Platform-specific includes
 #ifdef _WIN32 // Windows specific definitions
     #include <windows.h>
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
     #include <shellapi.h>
     #include <conio.h>
     #include <direct.h>
@@ -136,16 +137,19 @@ int cdrive_list_files(const char *folder_id);
 int cdrive_create_folder(const char *folder_name, const char *parent_id);
 
 // Version and update information
-#define CDRIVE_VERSION "1.0.3"
-#define CDRIVE_RELEASE_DATE "2026-09-11"
+#define CDRIVE_VERSION "1.0.4"
+#define CDRIVE_RELEASE_DATE "2026-12-28"
 #define GITHUB_REPO_URL "https://api.github.com/repos/batuhantrkgl/CDrive/releases/latest"
+#define GITHUB_REPO_HTML_URL "https://github.com/batuhantrkgl/CDrive"
 #define GITHUB_RELEASES_URL "https://github.com/batuhantrkgl/CDrive/releases"
 
 typedef struct {
-    char version[32];
+    char version[64];
     char release_date[16];
-    char download_url[256];
-    char tag_name[32];
+    char download_url[512];
+    char checksums_url[512];
+    char asset_name[128];
+    char tag_name[64];
     int is_newer;
 } UpdateInfo;
 
@@ -166,7 +170,7 @@ int check_for_updates(UpdateInfo *update_info);
 int force_check_for_updates(UpdateInfo *update_info);
 int download_and_install_update(const UpdateInfo *update_info, int auto_install);
 int compare_versions(const char *current, const char *latest);
-int start_local_server(char *auth_code, size_t max_code_len, const char *auth_url, int open_browser);
+int start_local_server(char *auth_code, size_t max_code_len, const char *auth_url, int open_browser, const char *expected_state);
 char *url_encode(const char *str);
 char *url_decode(const char *str);
 char *escape_drive_query(const char *str);

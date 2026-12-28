@@ -14,7 +14,7 @@ WHITE = \033[37m
 # Project configuration
 PROJECT_NAME = cdrive
 VERSION ?= $(shell grep 'CDRIVE_VERSION' cdrive.h | cut -d'"' -f2)
-SOURCES = main.c auth.c upload.c spinner.c version.c download.c
+SOURCES = main.c auth.c upload.c spinner.c version.c download.c sha256.c
 
 # Build directories
 OUT_DIR = out
@@ -82,9 +82,9 @@ EXT_windows-x86_64 = .exe
 EXT_windows-i386 = .exe
 
 # Define platform-specific libraries for cross-compilation
-LIBS_windows = -lcurl -ljson-c -lws2_32 -lshell32 -lm -lpthread
+LIBS_windows = -lcurl -ljson-c -lws2_32 -lcrypt32 -lsecur32 -lbcrypt -ladvapi32 -lshell32 -lm -lpthread
 LIBS_linux = -lcurl -ljson-c -lm -lpthread
-LIBS_darwin = /opt/osxcross/target/lib/libcurl.a /opt/osxcross/target/lib/libjson-c.a -lz -framework CoreFoundation -framework CoreServices -framework SystemConfiguration -lm -lpthread
+LIBS_darwin = /opt/osxcross/target/lib/libcurl.a /opt/osxcross/target/lib/libjson-c.a -lz -framework CoreFoundation -framework CoreServices -framework SystemConfiguration -framework Security -lm -lpthread
 
 # Default per-target CFLAGS and LDFLAGS for cross-compilation
 # These can be overridden via environment or make arguments
@@ -137,7 +137,7 @@ $(DIST_DIR):
 define cross_compile_rule
 cross-$(1): $(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1))
 
-$(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1)): $(SOURCES) cdrive.h | $(DIST_DIR)
+$(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1)): $(SOURCES) cdrive.h compat.h download.h sha256.h | $(DIST_DIR)
 	@printf "$(YELLOW)Cross-compiling for $(BOLD)$(1)$(RESET)$(YELLOW)...$(RESET)\n"
 	@if command -v $(CC_$(1)) >/dev/null 2>&1; then \
 		$(CC_$(1)) $(CFLAGS) $(TARGET_CFLAGS_$(1)) $(LDFLAGS_$(1)) $(TARGET_LDFLAGS_$(1)) $(SOURCES) -o $$@ $(LIBS_$(word 1,$(subst -, ,$(1)))) && \
@@ -160,7 +160,7 @@ release: clean $(addprefix cross-, $(TARGETS))
 			platform=$$(echo $$file | sed 's/$(PROJECT_NAME)-//' | sed 's/\.exe$$//'); \
 			mkdir -p "$$platform"; \
 			cp "$$file" "$$platform/$(PROJECT_NAME)$$(echo $$file | sed 's/.*\(\.[^.]*\)$$/\1/' | grep -E '\.(exe)$$' || echo '')"; \
-			cp ../README.md "$$platform/" 2>/dev/null || echo "# $(PROJECT_NAME)" > "$$platform/README.md"; \
+			cp ../../README.md "$$platform/" 2>/dev/null || echo "# $(PROJECT_NAME)" > "$$platform/README.md"; \
 			tar -czf "$(PROJECT_NAME)-$(VERSION)-$$platform.tar.gz" "$$platform"; \
 			rm -rf "$$platform"; \
 			printf "$(GREEN)Created: $(BOLD)$(PROJECT_NAME)-$(VERSION)-$$platform.tar.gz$(RESET)\n"; \

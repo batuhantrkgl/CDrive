@@ -87,21 +87,41 @@ int main(int argc, char *argv[]) {
             }
         } else if (strcmp(argv[2], "status") == 0) {
             if (load_tokens(&g_tokens) == 0) {
-                print_success("Authenticated and ready to use Google Drive");
                 // Show only a truncated hash of the access token to avoid credential leakage
                 unsigned long hash = 5381;
                 for (const char *p = g_tokens.access_token; *p; p++) {
                     hash = ((hash << 5) + hash) + (unsigned char)*p;
                 }
-                printf("Token fingerprint: %08lx\n", (unsigned long)(hash & 0xFFFFFFFFUL));
+                char fp[16];
+                snprintf(fp, sizeof(fp), "%08lx", (unsigned long)(hash & 0xFFFFFFFFUL));
+                if (g_json_mode) {
+                    json_object *obj = json_object_new_object();
+                    json_object_object_add(obj, "authenticated", json_object_new_boolean(1));
+                    json_object_object_add(obj, "token_fingerprint", json_object_new_string(fp));
+                    printf("%s\n", json_object_to_json_string(obj));
+                    json_object_put(obj);
+                } else {
+                    print_success("Authenticated and ready to use Google Drive");
+                    printf("Token fingerprint: %s\n", fp);
+                }
             } else {
-                print_error("Not authenticated. Run 'cdrive auth login' first.");
+                if (g_json_mode) {
+                    printf("{\"authenticated\":false}\n");
+                } else {
+                    print_error("Not authenticated. Run 'cdrive auth login' first.");
+                }
+                curl_global_cleanup();
+                return 1;
             }
         } else if (strcmp(argv[2], "logout") == 0) {
-            if (cdrive_auth_logout() == 0) {
-                print_success("Successfully logged out. Saved tokens removed.");
-            } else {
-                print_error("Failed to log out or remove tokens.");
+            if (cdrive_auth_logout() != 0) {
+                if (g_json_mode) {
+                    printf("{\"status\":\"error\",\"message\":\"Failed to log out or remove tokens.\"}\n");
+                } else {
+                    print_error("Failed to log out or remove tokens.");
+                }
+                curl_global_cleanup();
+                return 1;
             }
         } else {
             print_error("Unknown auth command");
@@ -160,8 +180,9 @@ int main(int argc, char *argv[]) {
                     }
                     free(glob_matches);
                 } else {
-                    print_warning("No files match pattern:");
-                    printf(" %s\n", source);
+                    char warn_msg[MAX_PATH_SIZE + 64];
+                    snprintf(warn_msg, sizeof(warn_msg), "No files match pattern: %s", source);
+                    print_warning(warn_msg);
                 }
             } else {
                 char **tmp = realloc(expanded_files, (expanded_count + 1) * sizeof(char *));
@@ -186,7 +207,7 @@ int main(int argc, char *argv[]) {
 
         int upload_failures = 0;
         for (int i = 0; i < expanded_count; i++) {
-            if (expanded_count > 1) {
+            if (expanded_count > 1 && !g_json_mode) {
                 printf("\n");
                 print_colored("[", COLOR_BLUE);
                 printf("%d/%d", i + 1, expanded_count);
@@ -226,8 +247,10 @@ int main(int argc, char *argv[]) {
         const char *folder_name = argv[2];
         const char *parent_id = (argc > 3) ? argv[3] : "root";
         
-        print_colored("[>] ", COLOR_BLUE);
-        printf("Creating folder '%s'...\n", folder_name);
+        if (!g_json_mode) {
+            print_colored("[>] ", COLOR_BLUE);
+            printf("Creating folder '%s'...\n", folder_name);
+        }
         if (cdrive_create_folder(folder_name, parent_id) != 0) {
             print_error("Failed to create folder.");
             curl_global_cleanup();
@@ -244,16 +267,7 @@ int main(int argc, char *argv[]) {
         }
 
         const char *query = argv[2];
-        if (g_json_mode) {
-            json_object *q_obj = json_object_new_string(query);
-            printf("{\"command\":\"search\",\"query\":%s,\"results\":", json_object_to_json_string(q_obj));
-            json_object_put(q_obj);
-        }
-        int search_res = cdrive_search(query);
-        if (g_json_mode) {
-            printf("}\n");
-        }
-        if (search_res != 0) {
+        if (cdrive_search(query) != 0) {
             curl_global_cleanup();
             return 1;
         }
@@ -432,8 +446,8 @@ int main(int argc, char *argv[]) {
                     
                     print_colored("[*] ", COLOR_BLUE);
                     printf("Or download source archive:\n");
-                    printf("   %s/archive/%s.tar.gz\n", 
-                           GITHUB_RELEASES_URL, update_info.tag_name);
+                    printf("   %s/archive/refs/tags/%s.tar.gz\n", 
+                           GITHUB_REPO_HTML_URL, update_info.tag_name);
                 } else {
                     printf("\n");
                     print_success("You're already running the latest version!");
@@ -498,5 +512,5 @@ void print_usage(void) {
     
     print_colored("LEARN MORE\n", COLOR_BOLD);
     printf("  Use 'cdrive <command>' for more information about a command.\n");
-    printf("  Find the source code at: %s%s%s\n\n", COLOR_BLUE, GITHUB_RELEASES_URL, COLOR_RESET);
+    printf("  Find the source code at: %s%s%s\n\n", COLOR_BLUE, GITHUB_REPO_HTML_URL, COLOR_RESET);
 }
