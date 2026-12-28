@@ -92,11 +92,22 @@ curl -fsSL https://raw.githubusercontent.com/batuhantrkgl/CDrive/master/install.
 irm https://raw.githubusercontent.com/batuhantrkgl/CDrive/master/install.ps1 | iex
 ```
 
-### Package Manifests
+### Homebrew (macOS & Linux)
 
-- **Homebrew** formula template: [`packaging/homebrew/cdrive.rb`](packaging/homebrew/cdrive.rb)
-- **Scoop** manifest template: [`packaging/scoop/cdrive.json`](packaging/scoop/cdrive.json)
-- **AUR** (`cdrive-bin`) PKGBUILD template: [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
+```bash
+brew install batuhantrkgl/tap/cdrive
+```
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add batuhantrkgl https://github.com/batuhantrkgl/scoop-bucket
+scoop install cdrive
+```
+
+### Arch Linux (AUR Template)
+
+PKGBUILD template: [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
 
 ### Fedora / RHEL / CentOS (Fedora COPR)
 
