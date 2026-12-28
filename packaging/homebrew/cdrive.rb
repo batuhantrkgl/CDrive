@@ -1,26 +1,26 @@
 class Cdrive < Formula
   desc "Ultra-lightweight pure C99 Google Drive CLI"
   homepage "https://github.com/batuhantrkgl/CDrive"
-  version "1.2.0"
+  version "1.4.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.2.0/cdrive-darwin-arm64"
-      sha256 "e44c95a108b84e24397ca03501675f594ce0db2322db674eaaa27d357b58113a"
+      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-darwin-arm64"
+      sha256 "2edbcb1afca69553378091ac989ee207c98dd76b031153ec339fa166ba4e0b6b"
     else
-      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.2.0/cdrive-darwin-x86_64"
-      sha256 "724bc1e9dbbcd81c49bfc9c908f0d0ccb2cebd23690b5a2a03773bb4097e0533"
+      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-darwin-x86_64"
+      sha256 "a56f21fcb737822fa0ab8661759fc2733a82850985d2736f1cc14dfb0fa5a6d4"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.2.0/cdrive-linux-arm64"
-      sha256 "d79151515e1fb9bd72442af47fb859fa7353cda66dd73f3d8e3bb7a2fab5060d"
+      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-linux-arm64"
+      sha256 "929953aab1211325c00dd4ce6dcd453eeccd40f5920326e285e03cf7ae0bd28b"
     elsif Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.2.0/cdrive-linux-x86_64"
-      sha256 "dcf8cbc3a99559399ea515405ab53b1bb7e0c666cb4b26dbd8c7df7f80f9589d"
+      url "https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-linux-x86_64"
+      sha256 "544e5fc4cb14991c63485d5b7e69b6f26fde807679289363c16585e5597b3830"
     end
   end
 

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: batuhantrkgl.CDrive
-PackageVersion: 1.3.0
+PackageVersion: 1.4.0
 PackageLocale: en-US
 Publisher: Batuhan Türkoğlu
 PublisherUrl: https://github.com/batuhantrkgl
@@ -16,14 +16,14 @@ Tags:
 Installers:
   - Architecture: x64
     InstallerType: portable
-    InstallerUrl: https://github.com/batuhantrkgl/CDrive/releases/download/v1.3.0/cdrive-windows-x86_64.exe
-    InstallerSha256: REPLACE_AFTER_RELEASE
+    InstallerUrl: https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-windows-x86_64.exe
+    InstallerSha256: BF69603424E416F8C049BBD9A6879CD56333C8361E22ECB5417AC51303DF505B
     Commands:
       - cdrive
   - Architecture: x86
     InstallerType: portable
-    InstallerUrl: https://github.com/batuhantrkgl/CDrive/releases/download/v1.3.0/cdrive-windows-i386.exe
-    InstallerSha256: REPLACE_AFTER_RELEASE
+    InstallerUrl: https://github.com/batuhantrkgl/CDrive/releases/download/v1.4.0/cdrive-windows-i386.exe
+    InstallerSha256: C6D64538C35D72BCBD2B4EBCA3CBFE6A8FD475B523A7664F15488F9D529BF6FD
     Commands:
       - cdrive
 ManifestType: singleton
