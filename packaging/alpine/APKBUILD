@@ -1,6 +1,6 @@
 # Maintainer: Batuhan Türkoğlu <batuhanturkoglu37@gmail.com>
 pkgname=cdrive
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=0
 pkgdesc="Ultra-lightweight pure C99 command-line interface for Google Drive"
 url="https://github.com/batuhantrkgl/CDrive"

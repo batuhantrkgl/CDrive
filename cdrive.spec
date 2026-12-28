@@ -1,5 +1,5 @@
 Name:           cdrive
-Version:        1.3.0
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Professional command-line interface for Google Drive
 
@@ -38,6 +38,10 @@ downloads, multi-file uploads, search, and structured JSON output.
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.4.0-1
+- Add pure C99 client-side E2E encryption: ChaCha20-Poly1305 AEAD + PBKDF2-HMAC-SHA256 (CDRVENC1 envelope)
+- Add cdrive upload --encrypt (-e) and cdrive pull --decrypt (-d) with CDRIVE_PASSPHRASE support
+
 * Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.3.0-1
 - Reorganize sources cleanly under src/ and man/cdrive.1
 - Add pure-C MD5 (src/md5.c), config module (src/config.c), drives, revisions, star/unstar, verify, shortcut

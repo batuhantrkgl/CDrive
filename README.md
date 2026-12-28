@@ -6,7 +6,7 @@
 
 [![Fedora COPR](https://img.shields.io/badge/Fedora%20COPR-batuhantrkgl%2Fcdrive-blue?logo=fedora)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Copr build status](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/package/cdrive/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
-[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
+[![Version](https://img.shields.io/badge/version-1.4.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![GitHub Downloads](https://img.shields.io/github/downloads/batuhantrkgl/CDrive/total?label=downloads&color=brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#cross-compilation)
@@ -244,10 +244,16 @@ cdrive auth logout             # Revoke and erase saved OAuth tokens
 | **`rm`** | `cdrive rm <ref> [--permanent] [--yes]` | Move to trash (or permanently delete with confirmation) |
 | **`restore`** | `cdrive restore <ref>` | Restore a trashed item |
 | **`empty-trash`** | `cdrive empty-trash [--yes]` | Permanently delete all trashed files |
-| **`upload`** | `cdrive upload [-r] [--resumable] [--to <folder>] <files...\|-> [--name <n>]` | Upload files, globs, directories, or stdin (resumable >= 5 MB) |
-| **`pull`** | `cdrive pull [-r] [--format <ext>] [ref] [out]` | Download, export Workspace docs, recurse, or browse interactively |
+| **`upload`** | `cdrive upload [-r] [--resumable] [--encrypt] [--to <folder>] <files...\|-> [--name <n>]` | Upload files, globs, directories, or stdin (optional E2E ChaCha20-Poly1305) |
+| **`pull`** | `cdrive pull [-r] [--format <ext>] [--decrypt] [ref] [out]` | Download, decrypt, export Workspace docs, recurse, or open interactive TUI |
 | **`cat`** | `cdrive cat <ref> [--format <ext>]` | Stream file or exported doc contents to stdout |
-| **`sync`** | `cdrive sync push\|pull <src> <dst> [--dry-run] [--delete] [--yes]` | Safe one-way sync |
+| **`sync`** | `cdrive sync push\|pull <src> <dst> [--dry-run] [--delete] [--yes] [--exclude <glob>] [--watch [secs]]` | MD5-verified one-way sync with `.cdriveignore` & watch polling |
+| **`drives`** | `cdrive drives` | List all Shared Drives with IDs |
+| **`revisions`** | `cdrive revisions list\|pull\|rm <ref> [rev_id]` | Inspect, download, or delete version history |
+| **`star` / `unstar`** | `cdrive star <ref>` / `cdrive unstar <ref>` | Toggle starred flag (list with `ls --starred`) |
+| **`verify`** | `cdrive verify <local_file> <ref>` | Verify local file MD5 against Drive `md5Checksum` |
+| **`shortcut`** | `cdrive shortcut <target_ref> [--name <n>] [--to <folder>]` | Create a Google Drive shortcut |
+| **`config`** | `cdrive config [show \| get <k> \| set <k> <v>]` | Manage persistent defaults in `~/.cdrive/config.json` |
 | **`search`** | `cdrive search [query] [--type <t>] [--in <folder>] [--trashed] [--shared-with-me] [--drive <id>]` | Filtered search |
 | **`share`** | `cdrive share <ref> (--email <e> \| --anyone) [--role <r>]` | Share with a user or create a public link |
 | **`permissions`** | `cdrive permissions list <ref> \| revoke <ref> <perm_id>` | List or revoke permissions |

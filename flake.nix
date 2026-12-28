@@ -23,7 +23,7 @@
         {
           default = pkgs.stdenv.mkDerivation {
             pname = "cdrive";
-            version = "1.3.0";
+            version = "1.4.0";
             src = ./.;
 
             nativeBuildInputs = [ pkgs.pkg-config ];

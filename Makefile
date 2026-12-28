@@ -15,8 +15,8 @@ WHITE = \033[37m
 PROJECT_NAME = cdrive
 SRC_DIR = src
 VERSION ?= $(shell grep 'CDRIVE_VERSION' $(SRC_DIR)/cdrive.h | cut -d'"' -f2)
-SOURCES = $(SRC_DIR)/main.c $(SRC_DIR)/auth.c $(SRC_DIR)/upload.c $(SRC_DIR)/spinner.c $(SRC_DIR)/version.c $(SRC_DIR)/download.c $(SRC_DIR)/sha256.c $(SRC_DIR)/md5.c $(SRC_DIR)/api.c $(SRC_DIR)/cli.c $(SRC_DIR)/config.c $(SRC_DIR)/path.c $(SRC_DIR)/files.c $(SRC_DIR)/perms.c $(SRC_DIR)/extras.c $(SRC_DIR)/sync.c
-HEADERS = $(SRC_DIR)/cdrive.h $(SRC_DIR)/compat.h $(SRC_DIR)/download.h $(SRC_DIR)/sha256.h $(SRC_DIR)/md5.h
+SOURCES = $(SRC_DIR)/main.c $(SRC_DIR)/auth.c $(SRC_DIR)/upload.c $(SRC_DIR)/spinner.c $(SRC_DIR)/version.c $(SRC_DIR)/download.c $(SRC_DIR)/sha256.c $(SRC_DIR)/md5.c $(SRC_DIR)/crypto_e2e.c $(SRC_DIR)/api.c $(SRC_DIR)/cli.c $(SRC_DIR)/config.c $(SRC_DIR)/path.c $(SRC_DIR)/files.c $(SRC_DIR)/perms.c $(SRC_DIR)/extras.c $(SRC_DIR)/sync.c
+HEADERS = $(SRC_DIR)/cdrive.h $(SRC_DIR)/compat.h $(SRC_DIR)/download.h $(SRC_DIR)/sha256.h $(SRC_DIR)/md5.h $(SRC_DIR)/crypto_e2e.h
 
 # Build directories
 OUT_DIR = out

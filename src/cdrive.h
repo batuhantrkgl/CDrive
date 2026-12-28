@@ -22,6 +22,7 @@
 #include "compat.h"
 #include "sha256.h"
 #include "md5.h"
+#include "crypto_e2e.h"
 
 // Platform-specific includes
 #ifdef _WIN32 // Windows specific definitions
@@ -142,7 +143,7 @@ int cdrive_list_files(const char *folder_id);
 int cdrive_create_folder(const char *folder_name, const char *parent_id);
 
 // Version and update information
-#define CDRIVE_VERSION "1.3.0"
+#define CDRIVE_VERSION "1.4.0"
 #define CDRIVE_RELEASE_DATE "2026-12-28"
 #define GITHUB_REPO_URL "https://api.github.com/repos/batuhantrkgl/CDrive/releases/latest"
 #define GITHUB_REPO_HTML_URL "https://github.com/batuhantrkgl/CDrive"

@@ -218,6 +218,41 @@ int main(void) {
             subprocess.run([str(tmd5b)], check=True)
             print("PASS: RFC 1321 MD5 unit tests")
 
+            # RFC 8439 ChaCha20-Poly1305 + PBKDF2-HMAC-SHA256 + file envelope test
+            te2e = Path(td) / "test_e2e.c"
+            te2eb = Path(td) / "test_e2e"
+            te2e.write_text(
+                '#include <assert.h>\n#include <stdio.h>\n#include <string.h>\n#include "crypto_e2e.h"\n'
+                'int main(int argc, char **argv){ (void)argc;\n'
+                '  const uint8_t k[32]={0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f,'
+                '0x90,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0x9b,0x9c,0x9d,0x9e,0x9f};\n'
+                '  const uint8_t n[12]={0x07,0,0,0,0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47};\n'
+                '  const uint8_t a[12]={0x50,0x51,0x52,0x53,0xc0,0xc1,0xc2,0xc3,0xc4,0xc5,0xc6,0xc7};\n'
+                '  const char *pt="Ladies and Gentlemen of the class of \'99: If I could offer you only one tip for the future, sunscreen would be it.";\n'
+                '  const uint8_t et[16]={0x1a,0xe1,0x0b,0x59,0x4f,0x09,0xe2,0x6a,0x7e,0x90,0x2e,0xcb,0xd0,0x60,0x06,0x91};\n'
+                '  uint8_t ct[128], dec[128], tag[16]; size_t l=strlen(pt);\n'
+                '  cdrive_chacha20_poly1305_encrypt(k,n,a,12,(const uint8_t*)pt,l,ct,tag);\n'
+                '  assert(memcmp(tag,et,16)==0);\n'
+                '  assert(cdrive_chacha20_poly1305_decrypt(k,n,a,12,ct,l,tag,dec)==0 && memcmp(dec,pt,l)==0);\n'
+                '  ct[0]^=1; assert(cdrive_chacha20_poly1305_decrypt(k,n,a,12,ct,l,tag,dec)!=0);\n'
+                '  uint8_t dk[32]; const uint8_t edk[32]={0x12,0x0f,0xb6,0xcf,0xfc,0xf8,0xb3,0x2c,0x43,0xe7,0x22,0x52,0x56,0xc4,0xf8,0x37,'
+                '0xa8,0x65,0x48,0xc9,0x2c,0xcc,0x35,0x48,0x08,0x05,0x98,0x7c,0xb7,0x0b,0xe1,0x7b};\n'
+                '  cdrive_pbkdf2_sha256((const uint8_t*)"password",8,(const uint8_t*)"salt",4,1,dk,32);\n'
+                '  assert(memcmp(dk,edk,32)==0);\n'
+                '  char p1[512],p2[512],p3[512];\n'
+                '  snprintf(p1,512,"%s/in.txt",argv[1]); snprintf(p2,512,"%s/in.cdrv",argv[1]); snprintf(p3,512,"%s/out.txt",argv[1]);\n'
+                '  FILE *f=fopen(p1,"wb"); fwrite(pt,1,l,f); fclose(f);\n'
+                '  assert(cdrive_encrypt_file(p1,p2,"secret")==0);\n'
+                '  assert(cdrive_decrypt_file(p2,p3,"wrong")!=0);\n'
+                '  assert(cdrive_decrypt_file(p2,p3,"secret")==0);\n'
+                '  return 0;}\n'
+            )
+            subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-std=c99", "-O2",
+                            f"-I{ROOT / 'src'}", str(ROOT / "src" / "sha256.c"),
+                            str(ROOT / "src" / "crypto_e2e.c"), str(te2e), "-o", str(te2eb)], check=True)
+            subprocess.run([str(te2eb), td], check=True)
+            print("PASS: RFC 8439 ChaCha20-Poly1305 & PBKDF2-HMAC-SHA256 E2E tests")
+
         # 17. Config set/get/validation
         r = run(["config", "set", "export_format", "md", "--json"], env=env)
         assert r.returncode == 0 and json.loads(r.stdout)["value"] == "md"

@@ -328,6 +328,7 @@ int main(int argc, char *argv[]) {
     } else if (strcmp(argv[1], "upload") == 0) {
         int recursive = 0;
         int force_resumable = 0;
+        int encrypt_upload = 0;
         const char *remote_name = NULL;
         const char *target_folder_arg = NULL;
 
@@ -338,6 +339,10 @@ int main(int argc, char *argv[]) {
                 i--;
             } else if (strcmp(argv[i], "--resumable") == 0) {
                 force_resumable = 1;
+                remove_arg(&argc, argv, i, 1);
+                i--;
+            } else if (strcmp(argv[i], "--encrypt") == 0 || strcmp(argv[i], "-e") == 0) {
+                encrypt_upload = 1;
                 remove_arg(&argc, argv, i, 1);
                 i--;
             } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
@@ -352,9 +357,17 @@ int main(int argc, char *argv[]) {
         }
 
         if (argc < 3) {
-            printf("Usage: %s upload [-r] [--resumable] [--to <folder>] <files... | -> [--name <name>]\n", argv[0]);
+            printf("Usage: %s upload [-r] [--resumable] [--encrypt] [--to <folder>] <files... | -> [--name <name>]\n", argv[0]);
             rc = 1;
         } else {
+            char passphrase[256] = {0};
+            if (encrypt_upload) {
+                if (cdrive_prompt_passphrase(passphrase, sizeof(passphrase), 1) != 0) {
+                    print_error("Passphrase missing or did not match.");
+                    curl_global_cleanup();
+                    return 1;
+                }
+            }
             const char *target_folder_ref = target_folder_arg ? target_folder_arg : "root";
             int last_file_arg = argc - 1;
             if (!target_folder_arg && argc > 3) {
@@ -443,18 +456,37 @@ int main(int argc, char *argv[]) {
                     if (expanded_count > 1 && !g_json_mode && !g_quiet) {
                         printf("\n[%d/%d] Uploading: %s\n", i + 1, expanded_count, expanded_files[i]);
                     }
+                    const char *upload_path = expanded_files[i];
+                    char enc_tmp[MAX_PATH_SIZE + 32] = {0};
+                    char enc_name[MAX_PATH_SIZE + 32] = {0};
+                    if (encrypt_upload) {
+                        const char *b = strrchr(expanded_files[i], '/');
+                        const char *bb = strrchr(expanded_files[i], '\\');
+                        const char *base = b && bb ? (b > bb ? b + 1 : bb + 1) : (b ? b + 1 : (bb ? bb + 1 : expanded_files[i]));
+                        snprintf(enc_name, sizeof(enc_name), "%s.cdrv", (remote_name && expanded_count == 1) ? remote_name : base);
+                        snprintf(enc_tmp, sizeof(enc_tmp), "%s.cdrv.tmp", expanded_files[i]);
+                        if (cdrive_encrypt_file(expanded_files[i], enc_tmp, passphrase) != 0) {
+                            fprintf(stderr, "encryption failed: %s\n", expanded_files[i]);
+                            upload_failures++;
+                            free(expanded_files[i]);
+                            continue;
+                        }
+                        upload_path = enc_tmp;
+                    }
                     struct stat st;
-                    int use_resumable = force_resumable ||
-                        (stat(expanded_files[i], &st) == 0 && (long long)st.st_size >= RESUMABLE_UPLOAD_THRESHOLD);
+                    int use_resumable = encrypt_upload || force_resumable ||
+                        (stat(upload_path, &st) == 0 && (long long)st.st_size >= RESUMABLE_UPLOAD_THRESHOLD);
                     int u_rc = use_resumable ?
-                        cdrive_upload_resumable(expanded_files[i], target_id, remote_name) :
-                        cdrive_upload(expanded_files[i], target_id);
+                        cdrive_upload_resumable(upload_path, target_id, encrypt_upload ? enc_name : remote_name) :
+                        cdrive_upload(upload_path, target_id);
+                    if (encrypt_upload && enc_tmp[0]) unlink(enc_tmp);
                     if (u_rc != 0) {
                         fprintf(stderr, "upload failed: %s\n", expanded_files[i]);
                         upload_failures++;
                     }
                     free(expanded_files[i]);
                 }
+                cdrive_secure_zero(passphrase, sizeof(passphrase));
                 free(expanded_files);
                 if (upload_failures > 0) {
                     fprintf(stderr, "%d upload(s) failed\n", upload_failures);
@@ -551,10 +583,15 @@ int main(int argc, char *argv[]) {
             rc = 1;
         } else {
             int recursive = 0;
+            int decrypt_pull = 0;
             const char *export_fmt = NULL;
             for (int i = 2; i < argc; i++) {
                 if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--recursive") == 0) {
                     recursive = 1;
+                    remove_arg(&argc, argv, i, 1);
+                    i--;
+                } else if (strcmp(argv[i], "--decrypt") == 0 || strcmp(argv[i], "-d") == 0) {
+                    decrypt_pull = 1;
                     remove_arg(&argc, argv, i, 1);
                     i--;
                 } else if (strcmp(argv[i], "--format") == 0 && i + 1 < argc) {
@@ -573,6 +610,56 @@ int main(int argc, char *argv[]) {
                         rc = 1;
                     } else {
                         rc = cdrive_pull_recursive(folder_id, out_name ? out_name : ".", export_fmt) == 0 ? 0 : 1;
+                    }
+                } else if (decrypt_pull) {
+                    char passphrase[256] = {0};
+                    if (cdrive_prompt_passphrase(passphrase, sizeof(passphrase), 0) != 0) {
+                        print_error("Passphrase is required.");
+                        rc = 1;
+                    } else {
+                        char enc_tmp[MAX_PATH_SIZE] = "cdrive_decrypt_download.tmp";
+                        if (cdrive_download_with_export(ref, enc_tmp, NULL) != 0) {
+                            cdrive_secure_zero(passphrase, sizeof(passphrase));
+                            rc = 1;
+                        } else {
+                            char final_out[MAX_PATH_SIZE];
+                            if (out_name && out_name[0]) {
+                                snprintf(final_out, sizeof(final_out), "%s", out_name);
+                            } else {
+                                snprintf(final_out, sizeof(final_out), "decrypted_file");
+                                char fid[256];
+                                if (cdrive_resolve_ref(ref, fid, sizeof(fid), NULL) == 0) {
+                                    json_object *meta = NULL;
+                                    if (cdrive_api_get_file_meta(fid, "name", &meta) == 0) {
+                                        json_object *n_o = NULL;
+                                        if (json_object_object_get_ex(meta, "name", &n_o) && json_object_get_string(n_o)) {
+                                            snprintf(final_out, sizeof(final_out), "%s", json_object_get_string(n_o));
+                                            size_t fl = strlen(final_out);
+                                            if (fl > 5 && strcmp(final_out + fl - 5, ".cdrv") == 0) {
+                                                final_out[fl - 5] = '\0';
+                                            }
+                                        }
+                                        json_object_put(meta);
+                                    }
+                                }
+                            }
+                            if (cdrive_decrypt_file(enc_tmp, final_out, passphrase) != 0) {
+                                print_error("Decryption failed (wrong passphrase or tampered/corrupt file).");
+                                rc = 1;
+                            } else if (g_json_mode) {
+                                json_object *o = json_object_new_object();
+                                json_object_object_add(o, "status", json_object_new_string("success"));
+                                json_object_object_add(o, "decrypted", json_object_new_boolean(1));
+                                json_object_object_add(o, "saved_as", json_object_new_string(final_out));
+                                printf("%s\n", json_object_to_json_string(o));
+                                json_object_put(o);
+                            } else if (!g_quiet) {
+                                print_success("Decrypted successfully!");
+                                printf("  Saved as: %s\n", final_out);
+                            }
+                            unlink(enc_tmp);
+                            cdrive_secure_zero(passphrase, sizeof(passphrase));
+                        }
                     }
                 } else {
                     rc = cdrive_download_with_export(ref, out_name, export_fmt) == 0 ? 0 : 1;
@@ -732,8 +819,8 @@ void print_usage(void) {
     printf("  rm                Trash <ref> (or --permanent [--yes])\n");
     printf("  restore           Restore trashed <ref>\n");
     printf("  empty-trash       Permanently delete all trashed files [--yes]\n");
-    printf("  upload            Upload files/globs, -r dirs, or stdin (-) [--resumable] [--to <folder>]\n");
-    printf("  pull              Download file/folder [-r] [--format <ext>], or browse interactively\n");
+    printf("  upload            Upload files/globs, -r dirs, or stdin (-) [--resumable] [--encrypt] [--to <folder>]\n");
+    printf("  pull              Download/export/recurse [-r] [--format <ext>] [--decrypt], or interactive TUI\n");
     printf("  cat               Stream file/export contents to stdout [--format <ext>]\n");
     printf("  sync              One-way sync: push|pull <src> <dst> [--dry-run] [--delete] [--yes]\n");
     printf("  search            Search [query] [--type <t>] [--in <folder>] [--trashed] [--shared-with-me] [--drive <id>]\n");
