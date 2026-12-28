@@ -521,6 +521,50 @@ static void print_files_table(json_object *files_arr, int long_fmt) {
 }
 
 int cdrive_list_files_ex(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id) {
+    return cdrive_list_files_opts(folder_ref, long_fmt, shared_with_me, trashed, drive_id, NULL, 0, 0);
+}
+
+static int g_sort_reverse = 0;
+
+static int cmp_by_size(const void *a, const void *b) {
+    json_object *ja = *(json_object *const *)a;
+    json_object *jb = *(json_object *const *)b;
+    json_object *sa = NULL, *sb = NULL;
+    double va = (json_object_object_get_ex(ja, "size", &sa) && json_object_get_string(sa)) ? strtod(json_object_get_string(sa), NULL) : -1.0;
+    double vb = (json_object_object_get_ex(jb, "size", &sb) && json_object_get_string(sb)) ? strtod(json_object_get_string(sb), NULL) : -1.0;
+    int r = (va > vb) - (va < vb);
+    return g_sort_reverse ? -r : r;
+}
+
+static int cmp_by_date(const void *a, const void *b) {
+    json_object *ja = *(json_object *const *)a;
+    json_object *jb = *(json_object *const *)b;
+    json_object *da = NULL, *db = NULL;
+    const char *va = (json_object_object_get_ex(ja, "modifiedTime", &da) && json_object_get_string(da)) ? json_object_get_string(da) : "";
+    const char *vb = (json_object_object_get_ex(jb, "modifiedTime", &db) && json_object_get_string(db)) ? json_object_get_string(db) : "";
+    int r = strcmp(va, vb);
+    return g_sort_reverse ? -r : r;
+}
+
+static int cmp_by_name(const void *a, const void *b) {
+    json_object *ja = *(json_object *const *)a;
+    json_object *jb = *(json_object *const *)b;
+    json_object *na = NULL, *nb = NULL;
+    const char *va = (json_object_object_get_ex(ja, "name", &na) && json_object_get_string(na)) ? json_object_get_string(na) : "";
+    const char *vb = (json_object_object_get_ex(jb, "name", &nb) && json_object_get_string(nb)) ? json_object_get_string(nb) : "";
+    int r = strcasecmp(va, vb);
+    return g_sort_reverse ? -r : r;
+}
+
+int cdrive_list_files_opts(const char *folder_ref, int long_fmt, int shared_with_me, int trashed,
+                           const char *drive_id, const char *sort_by, int reverse, int limit) {
+    if (sort_by && sort_by[0] &&
+        strcasecmp(sort_by, "name") != 0 &&
+        strcasecmp(sort_by, "size") != 0 &&
+        strcasecmp(sort_by, "date") != 0) {
+        print_error("Invalid --sort value. Use: name, size, or date");
+        return -1;
+    }
     if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
@@ -570,12 +614,164 @@ int cdrive_list_files_ex(const char *folder_ref, int long_fmt, int shared_with_m
     if (!g_json_mode && !g_quiet) stop_spinner(&spinner);
     if (rc != 0) return -1;
 
+    if (sort_by && sort_by[0]) {
+        g_sort_reverse = reverse;
+        if (strcasecmp(sort_by, "size") == 0) json_object_array_sort(all_files, cmp_by_size);
+        else if (strcasecmp(sort_by, "date") == 0) json_object_array_sort(all_files, cmp_by_date);
+        else json_object_array_sort(all_files, cmp_by_name);
+    } else if (reverse) {
+        g_sort_reverse = 1;
+        json_object_array_sort(all_files, cmp_by_name);
+    }
+
+    if (limit > 0 && json_object_array_length(all_files) > (size_t)limit) {
+        json_object *trimmed = json_object_new_array();
+        for (int i = 0; i < limit; i++) {
+            json_object_array_add(trimmed, json_object_get(json_object_array_get_idx(all_files, i)));
+        }
+        json_object_put(all_files);
+        all_files = trimmed;
+    }
+
     if (g_json_mode) {
         printf("%s\n", json_object_to_json_string(all_files));
     } else {
         print_files_table(all_files, long_fmt);
     }
     json_object_put(all_files);
+    return 0;
+}
+
+int cdrive_open(const char *ref) {
+    if (cdrive_ensure_auth() != 0) {
+        print_error("Not authenticated. Run 'cdrive auth login' first.");
+        return -1;
+    }
+
+    char file_id[256];
+    if (cdrive_resolve_ref(ref, file_id, sizeof(file_id), NULL) != 0) return -1;
+
+    json_object *meta = NULL;
+    if (cdrive_api_get_file_meta(file_id, "id,name,mimeType,webViewLink", &meta) != 0) return -1;
+
+    json_object *link_o = NULL, *mime_o = NULL;
+    json_object_object_get_ex(meta, "webViewLink", &link_o);
+    json_object_object_get_ex(meta, "mimeType", &mime_o);
+    const char *link = link_o ? json_object_get_string(link_o) : NULL;
+    char fallback[MAX_URL_SIZE];
+    if (!link || !link[0]) {
+        const char *mime = mime_o ? json_object_get_string(mime_o) : "";
+        if (cdrive_is_folder_mime(mime)) {
+            snprintf(fallback, sizeof(fallback), "https://drive.google.com/drive/folders/%s", file_id);
+        } else {
+            snprintf(fallback, sizeof(fallback), "https://drive.google.com/file/d/%s/view", file_id);
+        }
+        link = fallback;
+    }
+
+    int rc = open_browser_url(link);
+    if (g_json_mode) {
+        json_object *out = json_object_new_object();
+        json_object_object_add(out, "status", json_object_new_string(rc == 0 ? "success" : "error"));
+        json_object_object_add(out, "id", json_object_new_string(file_id));
+        json_object_object_add(out, "url", json_object_new_string(link));
+        printf("%s\n", json_object_to_json_string(out));
+        json_object_put(out);
+    } else if (rc == 0) {
+        if (!g_quiet) {
+            print_success("Opened in browser:");
+            printf("  %s\n", link);
+        }
+    } else {
+        print_warning("Could not open browser automatically. Open this URL:");
+        printf("  %s\n", link);
+    }
+
+    json_object_put(meta);
+    return rc;
+}
+
+static int du_walk(const char *folder_id, double *total_bytes, long *file_count, long *dir_count) {
+    char *esc = escape_drive_query(folder_id);
+    if (!esc) return -1;
+    char qbuf[512];
+    snprintf(qbuf, sizeof(qbuf), "'%s' in parents and trashed=false", esc);
+    free(esc);
+
+    char *enc_q = url_encode(qbuf);
+    if (!enc_q) return -1;
+    char base_url[2048];
+    snprintf(base_url, sizeof(base_url),
+             "%s?q=%s&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true",
+             DRIVE_API_URL, enc_q);
+    free(enc_q);
+
+    json_object *items = NULL;
+    if (cdrive_api_list_all(base_url, &items, 100) != 0) return -1;
+
+    int n = json_object_array_length(items);
+    for (int i = 0; i < n; i++) {
+        json_object *f = json_object_array_get_idx(items, i);
+        json_object *id_o = NULL, *m_o = NULL, *s_o = NULL;
+        json_object_object_get_ex(f, "id", &id_o);
+        json_object_object_get_ex(f, "mimeType", &m_o);
+        json_object_object_get_ex(f, "size", &s_o);
+        const char *mime = m_o ? json_object_get_string(m_o) : "";
+        if (cdrive_is_folder_mime(mime)) {
+            (*dir_count)++;
+            if (id_o && json_object_get_string(id_o)) {
+                du_walk(json_object_get_string(id_o), total_bytes, file_count, dir_count);
+            }
+        } else {
+            (*file_count)++;
+            if (s_o && json_object_get_string(s_o)) {
+                *total_bytes += strtod(json_object_get_string(s_o), NULL);
+            }
+        }
+    }
+
+    json_object_put(items);
+    return 0;
+}
+
+int cdrive_du(const char *folder_ref) {
+    if (cdrive_ensure_auth() != 0) {
+        print_error("Not authenticated. Run 'cdrive auth login' first.");
+        return -1;
+    }
+
+    char folder_id[256];
+    if (cdrive_resolve_ref(folder_ref ? folder_ref : "root", folder_id, sizeof(folder_id), NULL) != 0) {
+        return -1;
+    }
+
+    double total_bytes = 0.0;
+    long file_count = 0, dir_count = 0;
+
+    LoadingSpinner spinner = {0};
+    if (!g_json_mode && !g_quiet) start_spinner(&spinner, "Calculating folder usage...");
+    int rc = du_walk(folder_id, &total_bytes, &file_count, &dir_count);
+    if (!g_json_mode && !g_quiet) stop_spinner(&spinner);
+    if (rc != 0) return -1;
+
+    char hbuf[32];
+    cdrive_format_bytes(hbuf, sizeof(hbuf), total_bytes);
+
+    if (g_json_mode) {
+        json_object *out = json_object_new_object();
+        json_object_object_add(out, "id", json_object_new_string(folder_id));
+        json_object_object_add(out, "bytes", json_object_new_int64((int64_t)total_bytes));
+        json_object_object_add(out, "human_size", json_object_new_string(hbuf));
+        json_object_object_add(out, "files", json_object_new_int64(file_count));
+        json_object_object_add(out, "folders", json_object_new_int64(dir_count));
+        printf("%s\n", json_object_to_json_string(out));
+        json_object_put(out);
+    } else {
+        printf("\n  %s%-12s%s %s\n", cdrive_color(COLOR_BOLD), "Folder:", cdrive_color(COLOR_RESET), folder_ref ? folder_ref : "root");
+        printf("  %s%-12s%s %s (%.0f bytes)\n", cdrive_color(COLOR_BOLD), "Total Size:", cdrive_color(COLOR_RESET), hbuf, total_bytes);
+        printf("  %s%-12s%s %ld\n", cdrive_color(COLOR_BOLD), "Files:", cdrive_color(COLOR_RESET), file_count);
+        printf("  %s%-12s%s %ld\n\n", cdrive_color(COLOR_BOLD), "Subfolders:", cdrive_color(COLOR_RESET), dir_count);
+    }
     return 0;
 }
 

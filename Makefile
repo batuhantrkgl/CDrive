@@ -176,16 +176,18 @@ clean:
 
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
+MANDIR ?= $(PREFIX)/share/man
 
 # Install to system
 install: $(DIST_DIR)/$(PROJECT_NAME)
-	@mkdir -p $(DESTDIR)$(BINDIR)
+	@mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
 	install -m 755 $(DIST_DIR)/$(PROJECT_NAME) $(DESTDIR)$(BINDIR)/$(PROJECT_NAME)
+	install -m 644 cdrive.1 $(DESTDIR)$(MANDIR)/man1/cdrive.1
 	@printf "$(GREEN)Installation complete! You can now run '$(BOLD)$(PROJECT_NAME)$(RESET)$(GREEN)' from anywhere.$(RESET)\n"
 
 # Uninstall from system
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/$(PROJECT_NAME)
+	rm -f $(DESTDIR)$(BINDIR)/$(PROJECT_NAME) $(DESTDIR)$(MANDIR)/man1/cdrive.1
 	@printf "$(GREEN)Uninstallation complete!$(RESET)\n"
 
 # Check dependencies
@@ -212,6 +214,10 @@ check-cross:
 test: $(DIST_DIR)/$(PROJECT_NAME)
 	@printf "$(BLUE)Testing $(BOLD)$(PROJECT_NAME)$(RESET)$(BLUE)...$(RESET)\n"
 	@$(DIST_DIR)/$(PROJECT_NAME) help >/dev/null && printf "$(GREEN)Test passed!$(RESET)\n" || printf "$(RED)Test failed!$(RESET)\n"
+
+# Full automated test suite
+test-full: $(DIST_DIR)/$(PROJECT_NAME)
+	@python3 tests/test_cdrive.py
 
 # Build Source RPM for Fedora COPR
 srpm:
@@ -252,4 +258,4 @@ help:
 	@printf "  $(CYAN)$(OBJ_DIR)/$(RESET)     - Object files\n"
 	@printf "  $(CYAN)$(DIST_DIR)/$(RESET)    - Executables and archives\n"
 
-.PHONY: all debug cross-all release clean install uninstall deps check-cross test info help $(addprefix cross-, $(TARGETS))
+.PHONY: all debug cross-all release clean install uninstall deps check-cross test test-full info help $(addprefix cross-, $(TARGETS))

@@ -618,7 +618,7 @@ int cdrive_api_get(const char *url, APIResponse *response) {
     return -1;
 }
 
-static int open_browser_url(const char *url) {
+int open_browser_url(const char *url) {
 #ifdef _WIN32
     HINSTANCE res = ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
     return ((intptr_t)res > 32) ? 0 : -1;

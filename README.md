@@ -6,7 +6,7 @@
 
 [![Fedora COPR](https://img.shields.io/badge/Fedora%20COPR-batuhantrkgl%2Fcdrive-blue?logo=fedora)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Copr build status](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/package/cdrive/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
-[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![GitHub Downloads](https://img.shields.io/github/downloads/batuhantrkgl/CDrive/total?label=downloads&color=brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#cross-compilation)
@@ -45,7 +45,54 @@
 
 ---
 
+## Why CDrive?
+
+Most Google Drive CLIs ship tens of megabytes of Go or Python runtime. **CDrive** is pure C99 linked only to `libcurl` and `json-c` — with PKCE OAuth2, resumable transfers, Docs export, safe one-way sync, and clean `--json` output.
+
+| Binary (v1.1.0 release) | Size | TLS Backend |
+| :--- | :---: | :--- |
+| `cdrive-linux-armhf` | **139 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-arm64` | **175 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-x86_64` | **176 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-i386` | **209 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-darwin-x86_64` | **760 KB** | Native macOS Secure Transport |
+| `cdrive-darwin-arm64` | **838 KB** | Native macOS Secure Transport |
+| `cdrive-windows-i386.exe` | **1.8 MB** | Native Windows Schannel |
+| `cdrive-windows-x86_64.exe` | **1.9 MB** | Native Windows Schannel |
+
+| Feature | CDrive | rclone | gdrive / Python CLIs |
+| :--- | :---: | :---: | :---: |
+| Linux binary size | **~176 KB** | ~60 MB | ~15–50 MB (or runtime) |
+| Zero extra runtime deps | Yes | Yes | Varies |
+| OAuth2 PKCE + `state` CSRF | Yes | Yes | Often missing |
+| Resumable uploads & downloads | Yes | Yes | Partial |
+| Workspace Docs/Sheets/Slides export | Yes | Yes | Partial |
+| Opt-in `path:/...` + raw IDs | Yes | Paths only | IDs only |
+| `--json` output + shell completions | Yes | Partial | Varies |
+
+---
+
 ## Installation
+
+### One-Line Installer (Linux & macOS)
+
+Downloads the right release binary and verifies its SHA-256 against `checksums.txt`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/batuhantrkgl/CDrive/master/install.sh | sh
+```
+
+### One-Line Installer (Windows PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/batuhantrkgl/CDrive/master/install.ps1 | iex
+```
+
+### Package Manifests
+
+- **Homebrew** formula template: [`packaging/homebrew/cdrive.rb`](packaging/homebrew/cdrive.rb)
+- **Scoop** manifest template: [`packaging/scoop/cdrive.json`](packaging/scoop/cdrive.json)
+- **AUR** (`cdrive-bin`) PKGBUILD template: [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
 
 ### Fedora / RHEL / CentOS (Fedora COPR)
 
@@ -145,9 +192,11 @@ cdrive auth logout             # Revoke and erase saved OAuth tokens
 
 | Command | Syntax | Description |
 | :--- | :--- | :--- |
-| **`list`** (`ls`) | `cdrive list [folder] [-l] [--shared-with-me] [--trashed] [--drive <id>]` | List files and folders (supports long format & Shared Drives) |
+| **`list`** (`ls`) | `cdrive list [folder] [-l] [--sort name\|size\|date] [--reverse] [--limit N] [--shared-with-me] [--trashed] [--drive <id>]` | List, sort, and filter files (supports long format & Shared Drives) |
 | **`tree`** | `cdrive tree [folder] [--depth N]` | Display folder hierarchy |
+| **`du`** | `cdrive du [folder]` | Calculate recursive folder size and item counts |
 | **`info`** (`stat`) | `cdrive info <ref>` | Show full metadata (size, timestamps, MD5, links) |
+| **`open`** | `cdrive open <ref>` | Open a file or folder in your default browser |
 | **`mkdir`** | `cdrive mkdir <folder_name> [parent]` | Create a new directory |
 | **`mv`** | `cdrive mv <ref> [--name <n>] [--to <folder>]` | Rename or move a file/folder |
 | **`cp`** | `cdrive cp <ref> [new_name] [--to <folder>]` | Copy a file |
@@ -177,6 +226,30 @@ Every `<ref>` accepts either a raw Drive ID or an opt-in path like `path:/Docs/r
 | `--port <port>` | Custom OAuth callback port (default: `8080`) |
 | `CDRIVE_ACCESS_TOKEN` | Authenticate directly via env var token |
 | `CDRIVE_TOKEN_FILE` | Override `token.json` path |
+
+### Recipes
+
+```bash
+# Stream a database backup straight to Drive (no local temp file needed on your side)
+pg_dump mydb | gzip | cdrive upload - --name "mydb-$(date +%F).sql.gz" --to path:/Backups
+
+# Find the 5 largest files in a folder
+cdrive ls path:/Projects -l --sort size --reverse --limit 5
+
+# Export a Google Doc to Markdown or pipe it to stdout
+cdrive pull <doc_id> --format md
+cdrive cat <doc_id> --format txt | head -n 40
+
+# Use separate work/personal accounts
+cdrive --profile work auth login
+cdrive --profile work ls
+
+# CI / headless upload using an ephemeral token
+CDRIVE_ACCESS_TOKEN="$TOKEN" cdrive upload dist/*.tar.gz --to <folder_id> --json | jq -r '.web_link'
+
+# Enable shell completions
+cdrive completion bash | sudo tee /etc/bash_completion.d/cdrive >/dev/null
+```
 
 ### Scripting & JSON Mode
 

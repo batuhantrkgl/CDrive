@@ -1,0 +1,31 @@
+{
+    "version": "1.1.0",
+    "description": "Ultra-lightweight pure C99 Google Drive CLI",
+    "homepage": "https://github.com/batuhantrkgl/CDrive",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/batuhantrkgl/CDrive/releases/download/v1.1.0/cdrive-windows-x86_64.exe#/cdrive.exe",
+            "hash": "7ba7f4caec86766cd4f0dc09e75d7443bec0c8719ba08a56d526efa3bbf28968"
+        },
+        "32bit": {
+            "url": "https://github.com/batuhantrkgl/CDrive/releases/download/v1.1.0/cdrive-windows-i386.exe#/cdrive.exe",
+            "hash": "300dea4e91ff1af74b4c8e3b0f72a837ddad5e0987c05cece5247e99e94e8cf6"
+        }
+    },
+    "bin": "cdrive.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/batuhantrkgl/CDrive/releases/download/v$version/cdrive-windows-x86_64.exe#/cdrive.exe"
+            },
+            "32bit": {
+                "url": "https://github.com/batuhantrkgl/CDrive/releases/download/v$version/cdrive-windows-i386.exe#/cdrive.exe"
+            }
+        },
+        "hash": {
+            "url": "https://github.com/batuhantrkgl/CDrive/releases/download/v$version/checksums.txt"
+        }
+    }
+}

@@ -60,11 +60,12 @@ steps:
       set -euo pipefail
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -q
-      apt-get install -y build-essential pkg-config curl git \
+      apt-get install -y build-essential pkg-config curl git python3 \
         libcurl4-openssl-dev libjson-c-dev
 
       make clean
-      make
+      make CFLAGS="-Wall -Wextra -Werror -std=c99 -O2"
+      make test-full
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-x86_64

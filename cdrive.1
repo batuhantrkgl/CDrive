@@ -1,0 +1,124 @@
+.TH CDRIVE 1 "December 2026" "cdrive 1.2.0" "User Commands"
+.SH NAME
+cdrive \- ultra-lightweight command-line interface for Google Drive
+.SH SYNOPSIS
+.B cdrive
+[\fIGLOBAL FLAGS\fR]
+\fICOMMAND\fR
+[\fIARGUMENTS\fR]
+.SH DESCRIPTION
+.B cdrive
+is a pure C99 Google Drive CLI using libcurl and json-c, with OAuth2 PKCE authentication,
+resumable downloads and chunked uploads, Google Workspace document exports, safe one-way
+sync, path addressing, and structured JSON output.
+.SH GLOBAL FLAGS
+.TP
+.B \-\-json
+Emit machine-readable JSON output.
+.TP
+.B \-\-no\-color
+Disable ANSI terminal colors (also honors \fBNO_COLOR\fR).
+.TP
+.BR \-q ", " \-\-quiet
+Suppress informational messages.
+.TP
+.BI \-\-profile " name"
+Store and load credentials under \fI~/.cdrive/profiles/<name>/\fR.
+.TP
+.BI \-\-port " port"
+Local OAuth2 callback port (default: 8080).
+.SH ADDRESSING
+Commands accept either a raw Google Drive file/folder ID or an opt-in path prefixed with
+.BR path:
+(for example, \fIpath:/Documents/report.pdf\fR).
+.SH COMMANDS
+.TP
+.B auth \fR(login [\-\-no\-browser] | status | logout)
+Manage OAuth2 authentication.
+.TP
+.B about\fR, \fBquota
+Display user info and storage quota.
+.TP
+.B list\fR, \fBls \fR[\fIfolder\fR] [\-l] [\-\-sort name|size|date] [\-\-reverse] [\-\-limit N] [\-\-shared\-with\-me] [\-\-trashed] [\-\-drive \fIid\fR]
+List files and folders.
+.TP
+.B tree \fR[\fIfolder\fR] [\-\-depth N]
+Print folder hierarchy.
+.TP
+.B du \fR[\fIfolder\fR]
+Calculate recursive folder size and item counts.
+.TP
+.B info\fR, \fBstat \fIref
+Display detailed metadata for a file or folder.
+.TP
+.B open \fIref
+Open a file or folder in the default web browser.
+.TP
+.B mkdir \fIname \fR[\fIparent\fR]
+Create a new folder.
+.TP
+.B mv \fIref \fR[\-\-name \fIname\fR] [\-\-to \fIfolder\fR]
+Rename or move a file or folder.
+.TP
+.B cp \fIref \fR[\fInew_name\fR] [\-\-to \fIfolder\fR]
+Copy a file.
+.TP
+.B rm \fIref \fR[\-\-permanent] [\-\-yes]
+Move an item to trash (or permanently delete with confirmation or \fB\-\-yes\fR).
+.TP
+.B restore \fIref
+Restore an item from trash.
+.TP
+.B empty\-trash \fR[\-\-yes]
+Permanently delete all trashed items.
+.TP
+.B upload \fR[\-r] [\-\-resumable] [\-\-to \fIfolder\fR] <\fIfiles...\fR | \-> [\-\-name \fIname\fR]
+Upload files, globs, directories, or stdin. Files >= 5 MB automatically use resumable 8 MB chunks.
+.TP
+.B pull \fR[\-r] [\-\-format \fIext\fR] [\fIref\fR] [\fIout\fR]
+Download files, recursively download folders, export Google Workspace docs, or launch the interactive browser.
+.TP
+.B cat \fIref \fR[\-\-format \fIext\fR]
+Stream file or exported document contents to stdout.
+.TP
+.B sync \fR(push | pull) \fIsrc dst \fR[\-\-dry\-run] [\-\-delete] [\-\-yes] [\-\-format \fIext\fR]
+Safe one-way folder synchronization.
+.TP
+.B search \fR[\fIquery\fR] [\-\-type \fItype\fR] [\-\-in \fIfolder\fR] [\-\-trashed] [\-\-shared\-with\-me] [\-\-drive \fIid\fR]
+Search files with optional filters.
+.TP
+.B share \fIref \fR(\-\-email \fIaddr\fR | \-\-anyone) [\-\-role \fIrole\fR]
+Share a file with a user or anyone with the link.
+.TP
+.B permissions \fR(list \fIref\fR | revoke \fIref perm_id\fR)
+List or revoke file permissions.
+.TP
+.B completion \fR(bash | zsh | fish)
+Print shell completion script.
+.TP
+.B version
+Display version and check for updates.
+.TP
+.B update \fR(\-\-auto | \-\-compile | \-\-check)
+Check for or install updates with SHA-256 verification.
+.SH ENVIRONMENT
+.TP
+.B CDRIVE_ACCESS_TOKEN
+Authenticate directly with a bearer token.
+.TP
+.B CDRIVE_TOKEN_FILE
+Override the path to \fItoken.json\fR.
+.TP
+.B NO_COLOR
+Disable ANSI color output when non-empty.
+.SH FILES
+.I ~/.cdrive/client_id.json
+OAuth2 client credentials (mode 0600).
+.br
+.I ~/.cdrive/token.json
+Saved OAuth2 tokens (mode 0600).
+.br
+.I ~/.cdrive/uploads/
+Resumable upload session state.
+.SH AUTHOR
+Batuhan T\[:u]rko\u011flu <https://github.com/batuhantrkgl/CDrive>

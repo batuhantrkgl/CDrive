@@ -141,7 +141,7 @@ int cdrive_list_files(const char *folder_id);
 int cdrive_create_folder(const char *folder_name, const char *parent_id);
 
 // Version and update information
-#define CDRIVE_VERSION "1.1.0"
+#define CDRIVE_VERSION "1.2.0"
 #define CDRIVE_RELEASE_DATE "2026-12-28"
 #define GITHUB_REPO_URL "https://api.github.com/repos/batuhantrkgl/CDrive/releases/latest"
 #define GITHUB_REPO_HTML_URL "https://github.com/batuhantrkgl/CDrive"
@@ -216,6 +216,10 @@ int cdrive_restore(const char *ref);
 int cdrive_empty_trash(int assume_yes);
 int cdrive_about(void);
 int cdrive_list_files_ex(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id);
+int cdrive_list_files_opts(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id, const char *sort_by, int reverse, int limit);
+int cdrive_open(const char *ref);
+int cdrive_du(const char *folder_ref);
+int open_browser_url(const char *url);
 int cdrive_search_ex(const char *query, const char *type_filter, const char *in_folder_ref, int trashed, int shared_with_me, const char *drive_id);
 int cdrive_tree(const char *folder_ref, int max_depth);
 int cdrive_cat(const char *ref, const char *export_fmt);

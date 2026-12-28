@@ -251,6 +251,16 @@ int main(int argc, char *argv[]) {
             else folder = argv[i];
         }
         rc = cdrive_tree(folder, max_depth) == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "du") == 0) {
+        const char *folder = (argc > 2) ? argv[2] : "root";
+        rc = cdrive_du(folder) == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "open") == 0) {
+        if (argc < 3) {
+            printf("Usage: %s open <file_id|path:/...>\n", argv[0]);
+            rc = 1;
+        } else {
+            rc = cdrive_open(argv[2]) == 0 ? 0 : 1;
+        }
     } else if (strcmp(argv[1], "cat") == 0) {
         if (argc < 3) {
             printf("Usage: %s cat <file_id|path:/...> [--format <ext>]\n", argv[0]);
@@ -401,13 +411,17 @@ int main(int argc, char *argv[]) {
         }
     } else if (strcmp(argv[1], "list") == 0 || strcmp(argv[1], "ls") == 0) {
         const char *folder_ref = "root";
-        int long_fmt = 0, shared_with_me = 0, trashed = 0;
+        int long_fmt = 0, shared_with_me = 0, trashed = 0, reverse = 0, limit = 0;
         const char *drive_id = NULL;
+        const char *sort_by = NULL;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--long") == 0) long_fmt = 1;
             else if (strcmp(argv[i], "--shared-with-me") == 0) shared_with_me = 1;
             else if (strcmp(argv[i], "--trashed") == 0) trashed = 1;
+            else if (strcmp(argv[i], "--reverse") == 0 || strcmp(argv[i], "-R") == 0) reverse = 1;
             else if (strcmp(argv[i], "--drive") == 0 && i + 1 < argc) drive_id = argv[++i];
+            else if (strcmp(argv[i], "--sort") == 0 && i + 1 < argc) sort_by = argv[++i];
+            else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) limit = atoi(argv[++i]);
             else folder_ref = argv[i];
         }
         if (!g_json_mode && !g_quiet) {
@@ -415,7 +429,7 @@ int main(int argc, char *argv[]) {
                    cdrive_color(COLOR_BLUE), cdrive_color(COLOR_RESET),
                    shared_with_me ? "shared-with-me" : (trashed && strcmp(folder_ref, "root") == 0 ? "trash" : folder_ref));
         }
-        rc = cdrive_list_files_ex(folder_ref, long_fmt, shared_with_me, trashed, drive_id) == 0 ? 0 : 1;
+        rc = cdrive_list_files_opts(folder_ref, long_fmt, shared_with_me, trashed, drive_id, sort_by, reverse, limit) == 0 ? 0 : 1;
     } else if (strcmp(argv[1], "mkdir") == 0) {
         if (argc < 3) {
             printf("Usage: %s mkdir <folder_name> [parent_folder_id|path:/...]\n", argv[0]);
@@ -634,8 +648,11 @@ void print_usage(void) {
     printf("%sCOMMANDS%s\n", cdrive_color(COLOR_BOLD), cdrive_color(COLOR_RESET));
     printf("  auth              login [--no-browser] | status | logout\n");
     printf("  about, quota      Show user info and storage quota\n");
-    printf("  list, ls          List files [folder] [-l] [--shared-with-me] [--trashed] [--drive <id>]\n");
+    printf("  list, ls          List files [folder] [-l] [--sort name|size|date] [--reverse] [--limit N]\n");
+    printf("                    [--shared-with-me] [--trashed] [--drive <id>]\n");
     printf("  tree              Print folder tree [folder] [--depth N]\n");
+    printf("  du                Calculate recursive folder usage [folder]\n");
+    printf("  open              Open file or folder in default browser <ref>\n");
     printf("  info, stat        Show detailed file metadata\n");
     printf("  mkdir             Create a folder <name> [parent]\n");
     printf("  mv                Rename or move <ref> [--name <n>] [--to <folder>]\n");

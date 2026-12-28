@@ -1,5 +1,5 @@
 Name:           cdrive
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Professional command-line interface for Google Drive
 
@@ -26,7 +26,7 @@ downloads, multi-file uploads, search, and structured JSON output.
 %make_build
 
 %install
-%make_install PREFIX=%{_prefix} BINDIR=%{_bindir}
+%make_install PREFIX=%{_prefix} BINDIR=%{_bindir} MANDIR=%{_mandir}
 
 %check
 %{buildroot}%{_bindir}/%{name} help >/dev/null
@@ -35,8 +35,14 @@ downloads, multi-file uploads, search, and structured JSON output.
 %license LICENSE
 %doc README.md
 %{_bindir}/%{name}
+%{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.2.0-1
+- Add open, du, and list --sort/--reverse/--limit
+- Add one-line installers (install.sh, install.ps1) and Homebrew/Scoop/AUR manifests
+- Add man page (cdrive.1), SECURITY.md, CONTRIBUTING.md, issue templates, and automated test suite
+
 * Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.1.0-1
 - Add file lifecycle commands: info/stat, mv, cp, rm (trash/--permanent), restore, empty-trash
 - Add permissions management (list/revoke) and share --anyone public links
