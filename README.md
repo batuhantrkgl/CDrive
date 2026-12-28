@@ -6,7 +6,7 @@
 
 [![Fedora COPR](https://img.shields.io/badge/Fedora%20COPR-batuhantrkgl%2Fcdrive-blue?logo=fedora)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Copr build status](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/package/cdrive/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
-[![Version](https://img.shields.io/badge/version-1.0.4-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
+[![Version](https://img.shields.io/badge/version-1.1.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#cross-compilation)
 [![Dependencies](https://img.shields.io/badge/dependencies-libcurl%20%7C%20json--c-orange)](#prerequisites)
@@ -144,12 +144,38 @@ cdrive auth logout             # Revoke and erase saved OAuth tokens
 
 | Command | Syntax | Description |
 | :--- | :--- | :--- |
-| **`list`** | `cdrive list [folder_id]` | List files and folders in tabular format (or root) |
-| **`mkdir`** | `cdrive mkdir <folder_name> [parent_id]` | Create a new directory |
-| **`upload`** | `cdrive upload <files...> [folder_id]` | Upload single or multiple files with progress |
-| **`pull`** | `cdrive pull [file_id] [output_name]` | Download a file, or launch interactive browser |
-| **`search`** | `cdrive search <query>` | Search files matching `<query>` |
-| **`share`** | `cdrive share <id> --email <email> [--role <role>]` | Share file (`reader`, `writer`, `commenter`) |
+| **`list`** (`ls`) | `cdrive list [folder] [-l] [--shared-with-me] [--trashed] [--drive <id>]` | List files and folders (supports long format & Shared Drives) |
+| **`tree`** | `cdrive tree [folder] [--depth N]` | Display folder hierarchy |
+| **`info`** (`stat`) | `cdrive info <ref>` | Show full metadata (size, timestamps, MD5, links) |
+| **`mkdir`** | `cdrive mkdir <folder_name> [parent]` | Create a new directory |
+| **`mv`** | `cdrive mv <ref> [--name <n>] [--to <folder>]` | Rename or move a file/folder |
+| **`cp`** | `cdrive cp <ref> [new_name] [--to <folder>]` | Copy a file |
+| **`rm`** | `cdrive rm <ref> [--permanent] [--yes]` | Move to trash (or permanently delete with confirmation) |
+| **`restore`** | `cdrive restore <ref>` | Restore a trashed item |
+| **`empty-trash`** | `cdrive empty-trash [--yes]` | Permanently delete all trashed files |
+| **`upload`** | `cdrive upload [-r] [--resumable] [--to <folder>] <files...\|-> [--name <n>]` | Upload files, globs, directories, or stdin (resumable >= 5 MB) |
+| **`pull`** | `cdrive pull [-r] [--format <ext>] [ref] [out]` | Download, export Workspace docs, recurse, or browse interactively |
+| **`cat`** | `cdrive cat <ref> [--format <ext>]` | Stream file or exported doc contents to stdout |
+| **`sync`** | `cdrive sync push\|pull <src> <dst> [--dry-run] [--delete] [--yes]` | Safe one-way sync |
+| **`search`** | `cdrive search [query] [--type <t>] [--in <folder>] [--trashed] [--shared-with-me] [--drive <id>]` | Filtered search |
+| **`share`** | `cdrive share <ref> (--email <e> \| --anyone) [--role <r>]` | Share with a user or create a public link |
+| **`permissions`** | `cdrive permissions list <ref> \| revoke <ref> <perm_id>` | List or revoke permissions |
+| **`about`** (`quota`) | `cdrive about` | Show account info and storage quota |
+| **`completion`** | `cdrive completion <bash\|zsh\|fish>` | Generate shell completion script |
+
+Every `<ref>` accepts either a raw Drive ID or an opt-in path like `path:/Docs/report.pdf`.
+
+### Global Flags & Environment Variables
+
+| Flag / Env | Description |
+| :--- | :--- |
+| `--json` | Machine-readable JSON output |
+| `--no-color` / `NO_COLOR` | Disable ANSI colors |
+| `-q`, `--quiet` | Suppress informational messages |
+| `--profile <name>` | Store/load credentials under `~/.cdrive/profiles/<name>/` |
+| `--port <port>` | Custom OAuth callback port (default: `8080`) |
+| `CDRIVE_ACCESS_TOKEN` | Authenticate directly via env var token |
+| `CDRIVE_TOKEN_FILE` | Override `token.json` path |
 
 ### Scripting & JSON Mode
 

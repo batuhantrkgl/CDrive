@@ -128,6 +128,10 @@ extern ClientCredentials g_client_creds;
 extern OAuthTokens g_tokens;
 extern char g_last_upload_link[MAX_URL_SIZE];
 extern int g_json_mode;
+extern int g_no_color;
+extern int g_quiet;
+extern char g_profile[64];
+extern int g_oauth_port;
 
 // Function declarations
 int cdrive_auth_login(int headless);
@@ -137,11 +141,14 @@ int cdrive_list_files(const char *folder_id);
 int cdrive_create_folder(const char *folder_name, const char *parent_id);
 
 // Version and update information
-#define CDRIVE_VERSION "1.0.4"
+#define CDRIVE_VERSION "1.1.0"
 #define CDRIVE_RELEASE_DATE "2026-12-28"
 #define GITHUB_REPO_URL "https://api.github.com/repos/batuhantrkgl/CDrive/releases/latest"
 #define GITHUB_REPO_HTML_URL "https://github.com/batuhantrkgl/CDrive"
 #define GITHUB_RELEASES_URL "https://github.com/batuhantrkgl/CDrive/releases"
+
+#define RESUMABLE_UPLOAD_THRESHOLD (5LL * 1024LL * 1024LL)
+#define RESUMABLE_CHUNK_SIZE (8LL * 1024LL * 1024LL)
 
 typedef struct {
     char version[64];
@@ -179,6 +186,54 @@ char *escape_drive_query(const char *str);
 int cdrive_search(const char *query);
 int cdrive_share(const char *file_id, const char *email, const char *role);
 int cdrive_glob(const char *pattern, char ***results, int *count);
+
+// Modular API / config / CLI helpers (api.c, cli.c, path.c)
+int cdrive_config_dir(char *out, size_t out_size);
+int cdrive_config_file(const char *name, char *out, size_t out_size);
+int cdrive_ensure_auth(void);
+int cdrive_api_request(const char *method, const char *url, const char *json_body, APIResponse *response, long *http_code_out);
+int cdrive_api_list_all(const char *base_url, json_object **out_array, int max_pages);
+int cdrive_api_get_file_meta(const char *file_id, const char *fields, json_object **out_obj);
+int cdrive_api_stream_to_fp(const char *url, FILE *fp, long *http_code_out);
+void cdrive_print_api_error(const char *prefix, long http_code, const APIResponse *resp);
+void cdrive_format_bytes(char *buf, size_t size, double bytes);
+int cdrive_is_folder_mime(const char *mime);
+int cdrive_is_google_workspace_mime(const char *mime);
+const char *cdrive_default_export_mime(const char *google_mime, const char **ext_out);
+const char *cdrive_export_mime_for_format(const char *google_mime, const char *fmt, const char **ext_out);
+const char *cdrive_color(const char *code);
+int cdrive_confirm(const char *prompt, int assume_yes);
+int cdrive_print_completion(const char *shell);
+int cdrive_resolve_ref(const char *ref, char *id_out, size_t id_size, int *is_folder_out);
+int cdrive_set_profile(const char *profile);
+
+// File lifecycle, metadata, discovery (files.c)
+int cdrive_info(const char *ref);
+int cdrive_mv(const char *ref, const char *new_name, const char *new_parent_ref);
+int cdrive_cp(const char *ref, const char *new_name, const char *dest_folder_ref);
+int cdrive_rm(const char *ref, int permanent, int assume_yes);
+int cdrive_restore(const char *ref);
+int cdrive_empty_trash(int assume_yes);
+int cdrive_about(void);
+int cdrive_list_files_ex(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id);
+int cdrive_search_ex(const char *query, const char *type_filter, const char *in_folder_ref, int trashed, int shared_with_me, const char *drive_id);
+int cdrive_tree(const char *folder_ref, int max_depth);
+int cdrive_cat(const char *ref, const char *export_fmt);
+
+// Permissions (perms.c)
+int cdrive_share_ex(const char *ref, const char *email, const char *role, int anyone);
+int cdrive_permissions_list(const char *ref);
+int cdrive_permissions_revoke(const char *ref, const char *perm_id);
+
+// Resumable uploads, exports, recursive transfers, sync (sync.c)
+int cdrive_upload_resumable(const char *source_path, const char *target_folder_id, const char *remote_name);
+int cdrive_upload_stdin(const char *remote_name, const char *target_folder_id);
+int cdrive_upload_recursive(const char *local_dir, const char *parent_folder_id);
+int cdrive_pull_export(const char *file_id, const char *google_mime, const char *output_name, const char *fmt);
+int cdrive_pull_recursive(const char *folder_id, const char *local_dir, const char *export_fmt);
+int cdrive_sync_push(const char *local_dir, const char *remote_folder_id, int dry_run, int do_delete, int assume_yes);
+int cdrive_sync_pull(const char *remote_folder_id, const char *local_dir, int dry_run, int do_delete, int assume_yes, const char *export_fmt);
+int cdrive_download_with_export(const char *ref, const char *output_name, const char *export_fmt);
 
 // Interactive UI functions
 int show_interactive_menu(const char *title, const char **options, int num_options);

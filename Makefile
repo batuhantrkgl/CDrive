@@ -14,7 +14,7 @@ WHITE = \033[37m
 # Project configuration
 PROJECT_NAME = cdrive
 VERSION ?= $(shell grep 'CDRIVE_VERSION' cdrive.h | cut -d'"' -f2)
-SOURCES = main.c auth.c upload.c spinner.c version.c download.c sha256.c
+SOURCES = main.c auth.c upload.c spinner.c version.c download.c sha256.c api.c cli.c path.c files.c perms.c sync.c
 
 # Build directories
 OUT_DIR = out

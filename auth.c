@@ -247,23 +247,26 @@ int show_interactive_menu(const char *question, const char **options, int num_op
 
 // Color printing functions
 void print_colored(const char *text, const char *color) {
-    printf("%s%s%s", color, text, COLOR_RESET);
+    printf("%s%s%s", cdrive_color(color), text, cdrive_color(COLOR_RESET));
 }
 
 void print_success(const char *message) {
+    if (g_quiet) return;
     print_colored("[+] ", COLOR_GREEN);
     printf("%s\n", message);
 }
 
 void print_error(const char *message) {
-    fprintf(stderr, "%s[!] %s%s\n", COLOR_RED, COLOR_RESET, message);
+    fprintf(stderr, "%s[!] %s%s\n", cdrive_color(COLOR_RED), cdrive_color(COLOR_RESET), message);
 }
 
 void print_warning(const char *message) {
-    fprintf(stderr, "%s[!] %s%s\n", COLOR_YELLOW, COLOR_RESET, message);
+    if (g_quiet) return;
+    fprintf(stderr, "%s[!] %s%s\n", cdrive_color(COLOR_YELLOW), cdrive_color(COLOR_RESET), message);
 }
 
 void print_info(const char *message) {
+    if (g_quiet) return;
     print_colored("[i] ", COLOR_BLUE);
     printf("%s\n", message);
 }
@@ -276,23 +279,10 @@ void print_header(const char *title) {
 
 int setup_config_dir(void) {
     char config_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    
-    if (!home_dir) {
-        print_error("Unable to determine home directory");
+    if (cdrive_config_dir(config_path, sizeof(config_path)) != 0) {
+        print_error("Unable to determine or create config directory");
         return -1;
     }
-    
-    snprintf(config_path, sizeof(config_path), "%s%s%s", home_dir, PATH_SEP, CONFIG_DIR);
-    
-    struct stat st = {0};
-    if (stat(config_path, &st) == -1) {
-        if (mkdir(config_path, 0700) != 0) {
-            perror("Error creating config directory");
-            return -1;
-        }
-    }
-    
     return 0;
 }
 
@@ -335,9 +325,11 @@ static int interactive_credential_setup(void) {
     char client_id[512];
     char client_secret[256];
     char config_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
     
-    snprintf(config_path, sizeof(config_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, CLIENT_ID_FILE);
+    if (cdrive_config_file(CLIENT_ID_FILE, config_path, sizeof(config_path)) != 0) {
+        print_error("Unable to determine credentials path");
+        return -1;
+    }
     
     printf("\n");
     
@@ -506,13 +498,10 @@ static int extract_request_query(const char *http_req, char *query_out, size_t o
 
 int load_client_credentials(ClientCredentials *creds) {
     char config_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    if (!home_dir) {
+    if (cdrive_config_file(CLIENT_ID_FILE, config_path, sizeof(config_path)) != 0) {
         print_error("Unable to determine home directory");
         return -1;
     }
-    
-    snprintf(config_path, sizeof(config_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, CLIENT_ID_FILE);
     
     char *buffer = read_file_alloc(config_path, 65536);
     if (!buffer) {
@@ -708,24 +697,27 @@ int start_local_server(char *auth_code, size_t max_code_len, const char *auth_ur
     setsockopt(server_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 #endif
     
+    int port = (g_oauth_port > 0 && g_oauth_port <= 65535) ? g_oauth_port : 8080;
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    address.sin_port = htons(8080);
+    address.sin_port = htons((unsigned short)port);
     
     // Bind socket
     if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        char port_err[128];
+        snprintf(port_err, sizeof(port_err), "Port %d is already in use by another application.", port);
 #ifdef _WIN32
         int err = WSAGetLastError();
         if (err == WSAEADDRINUSE) {
-            print_error("Port 8080 is already in use by another application.");
-            print_info("Please free port 8080 or use 'cdrive auth login --no-browser'.");
+            print_error(port_err);
+            print_info("Please free that port, use --port <n>, or use 'cdrive auth login --no-browser'.");
         } else {
             perror("bind failed");
         }
 #else
         if (errno == EADDRINUSE) {
-            print_error("Port 8080 is already in use by another application.");
-            print_info("Please free port 8080 or use 'cdrive auth login --no-browser'.");
+            print_error(port_err);
+            print_info("Please free that port, use --port <n>, or use 'cdrive auth login --no-browser'.");
         } else {
             perror("bind failed");
         }
@@ -921,10 +913,13 @@ static int exchange_code_for_tokens(const char *auth_code, const char *code_veri
     }
     
     // URL encode all parameters
+    int port = (g_oauth_port > 0 && g_oauth_port <= 65535) ? g_oauth_port : 8080;
+    char redirect_uri[128];
+    snprintf(redirect_uri, sizeof(redirect_uri), "http://localhost:%d/", port);
     char *encoded_code = url_encode(auth_code);
     char *encoded_client_id = url_encode(g_client_creds.client_id);
     char *encoded_client_secret = url_encode(g_client_creds.client_secret);
-    char *encoded_redirect = url_encode(REDIRECT_URI);
+    char *encoded_redirect = url_encode(redirect_uri);
     char *encoded_verifier = (code_verifier && code_verifier[0]) ? url_encode(code_verifier) : strdup("");
     
     if (!encoded_code || !encoded_client_id || !encoded_client_secret || !encoded_redirect || !encoded_verifier) {
@@ -1227,8 +1222,11 @@ int cdrive_auth_login(int headless) {
     }
 
     // URL encode parameters
+    int port = (g_oauth_port > 0 && g_oauth_port <= 65535) ? g_oauth_port : 8080;
+    char redirect_uri[128];
+    snprintf(redirect_uri, sizeof(redirect_uri), "http://localhost:%d/", port);
     char *encoded_client_id = url_encode(g_client_creds.client_id);
-    char *encoded_redirect = url_encode(REDIRECT_URI);
+    char *encoded_redirect = url_encode(redirect_uri);
     char *encoded_scope = url_encode(SCOPE);
 
     if (!encoded_client_id || !encoded_redirect || !encoded_scope) {
@@ -1314,7 +1312,7 @@ int cdrive_auth_login(int headless) {
 
         // Start local server to receive callback FIRST
         print_colored("[*] ", COLOR_BLUE);
-        printf("Starting local server on port 8080...\n");
+        printf("Starting local server on port %d...\n", port);
 
         // Initialize socket subsystem
         if (init_winsock() != 0) {
@@ -1482,13 +1480,10 @@ int cdrive_auth_login(int headless) {
 
 int save_tokens(const OAuthTokens *tokens) {
     char token_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    if (!home_dir) {
-        print_error("Unable to determine home directory");
+    if (cdrive_config_file(TOKEN_FILE, token_path, sizeof(token_path)) != 0) {
+        print_error("Unable to determine token file path");
         return -1;
     }
-    
-    snprintf(token_path, sizeof(token_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, TOKEN_FILE);
     
 #ifdef _WIN32
     FILE *file = fopen(token_path, "w");
@@ -1522,10 +1517,7 @@ int load_tokens(OAuthTokens *tokens) {
     memset(tokens, 0, sizeof(*tokens));
 
     char token_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    if (!home_dir) return -1;
-    
-    snprintf(token_path, sizeof(token_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, TOKEN_FILE);
+    if (cdrive_config_file(TOKEN_FILE, token_path, sizeof(token_path)) != 0) return -1;
     
     char *buffer = read_file_alloc(token_path, 65536);
     if (!buffer) {
@@ -1614,12 +1606,10 @@ int get_user_info(char *user_name, size_t name_size) {
 
 int cdrive_auth_logout(void) {
     char token_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    if (!home_dir) {
-        print_error("Unable to determine home directory");
+    if (cdrive_config_file(TOKEN_FILE, token_path, sizeof(token_path)) != 0) {
+        print_error("Unable to determine token file path");
         return -1;
     }
-    snprintf(token_path, sizeof(token_path), "%s%s%s%s%s", home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, TOKEN_FILE);
     
     // Scrub sensitive tokens from memory
     memset(&g_tokens, 0, sizeof(g_tokens));

@@ -138,7 +138,7 @@ static void format_display_name(const char *name, char *buf, size_t buf_len, siz
 }
 
 int cdrive_search(const char *query) {
-    if (load_tokens(&g_tokens) != 0) {
+    if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
     }
@@ -282,7 +282,7 @@ int cdrive_share(const char *file_id, const char *email, const char *role) {
 
     APIResponse response = {0};
 
-    if (load_tokens(&g_tokens) != 0) {
+    if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
     }
@@ -555,7 +555,7 @@ int cdrive_upload(const char *source_path, const char *target_folder) {
     if (!g_json_mode) start_spinner(&setup_spinner, "Preparing upload...");
 
     // Load tokens from file
-    if (load_tokens(&g_tokens) != 0) {
+    if (cdrive_ensure_auth() != 0) {
         if (!g_json_mode) stop_spinner(&setup_spinner);
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         json_object_put(meta_obj);
@@ -752,7 +752,7 @@ int cdrive_list_files(const char *folder_id) {
     }
     
     // Load tokens
-    if (load_tokens(&g_tokens) != 0) {
+    if (cdrive_ensure_auth() != 0) {
         if (!g_json_mode) stop_spinner(&list_spinner);
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
@@ -883,7 +883,7 @@ int cdrive_create_folder(const char *folder_name, const char *parent_id) {
     APIResponse response = {0};
     
     // Load tokens
-    if (load_tokens(&g_tokens) != 0) {
+    if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
     }

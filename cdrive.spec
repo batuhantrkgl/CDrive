@@ -1,5 +1,5 @@
 Name:           cdrive
-Version:        1.0.4
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Professional command-line interface for Google Drive
 
@@ -37,6 +37,13 @@ downloads, multi-file uploads, search, and structured JSON output.
 %{_bindir}/%{name}
 
 %changelog
+* Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.1.0-1
+- Add file lifecycle commands: info/stat, mv, cp, rm (trash/--permanent), restore, empty-trash
+- Add permissions management (list/revoke) and share --anyone public links
+- Add about/quota, list -l, tree, cat, search filters, Shared Drives, and path:/... addressing
+- Add resumable chunked uploads (>=5 MB), Google Workspace export (--format), recursive upload/pull, and one-way sync
+- Add --no-color, --quiet/-q, --profile, --port, env-var token auth, and bash/zsh/fish completions
+
 * Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.0.4-1
 - Enable native TLS (Schannel/SecureTransport) for Windows and macOS CI builds
 - Fix self-updater for raw release binaries, armhf matching, and SHA-256 verification

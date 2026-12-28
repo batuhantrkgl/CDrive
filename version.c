@@ -14,12 +14,8 @@ static int load_update_cache(UpdateInfo *update_info);
 int force_check_for_updates(UpdateInfo *update_info) {
     // Delete cache file to force fresh check
     char cache_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    
-    if (home_dir) {
-        snprintf(cache_path, sizeof(cache_path), "%s%s%s%s%s", 
-                 home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, UPDATE_CACHE_FILE);
-        unlink(cache_path); // Remove cache file
+    if (cdrive_config_file(UPDATE_CACHE_FILE, cache_path, sizeof(cache_path)) == 0) {
+        unlink(cache_path);
     }
     
     int result = check_for_updates(update_info);
@@ -35,12 +31,7 @@ int force_check_for_updates(UpdateInfo *update_info) {
 // Cache functions for update checking
 static int save_update_cache(const UpdateInfo *update_info) {
     char cache_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    
-    if (!home_dir) return -1;
-    
-    snprintf(cache_path, sizeof(cache_path), "%s%s%s%s%s", 
-             home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, UPDATE_CACHE_FILE);
+    if (cdrive_config_file(UPDATE_CACHE_FILE, cache_path, sizeof(cache_path)) != 0) return -1;
     
     FILE *file = fopen(cache_path, "w");
     if (!file) return -1;
@@ -66,12 +57,7 @@ static int save_update_cache(const UpdateInfo *update_info) {
 
 static int load_update_cache(UpdateInfo *update_info) {
     char cache_path[MAX_PATH_SIZE];
-    const char *home_dir = getenv(HOME_ENV);
-    
-    if (!home_dir) return -1;
-    
-    snprintf(cache_path, sizeof(cache_path), "%s%s%s%s%s", 
-             home_dir, PATH_SEP, CONFIG_DIR, PATH_SEP, UPDATE_CACHE_FILE);
+    if (cdrive_config_file(UPDATE_CACHE_FILE, cache_path, sizeof(cache_path)) != 0) return -1;
     
     FILE *file = fopen(cache_path, "r");
     if (!file) return -1;
