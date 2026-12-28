@@ -1,0 +1,23 @@
+# Maintainer: Batuhan Türkoğlu <batuhanturkoglu37@gmail.com>
+pkgname=cdrive
+pkgver=1.2.0
+pkgrel=0
+pkgdesc="Ultra-lightweight pure C99 command-line interface for Google Drive"
+url="https://github.com/batuhantrkgl/CDrive"
+arch="all"
+license="MIT"
+makedepends="curl-dev json-c-dev pkgconf make gcc musl-dev"
+source="${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
+builddir="${srcdir}/CDrive-${pkgver}"
+
+build() {
+	make CFLAGS="-Wall -Wextra -std=c99 -O2"
+}
+
+check() {
+	./out/dist/cdrive --no-color help >/dev/null
+}
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr BINDIR=/usr/bin MANDIR=/usr/share/man
+}

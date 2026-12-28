@@ -69,7 +69,9 @@ steps:
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-x86_64
-      buildkite-agent artifact upload "artifacts/cdrive-linux-x86_64"
+      chmod +x packaging/deb/build-deb.sh
+      packaging/deb/build-deb.sh "$$(grep 'CDRIVE_VERSION' cdrive.h | head -1 | cut -d'"' -f2)" amd64 artifacts/cdrive-linux-x86_64 artifacts
+      buildkite-agent artifact upload "artifacts/*"
 
   - label: ":linux: Build linux-i386"
     key: build-linux-i386
@@ -100,7 +102,9 @@ steps:
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-i386
-      buildkite-agent artifact upload "artifacts/cdrive-linux-i386"
+      chmod +x packaging/deb/build-deb.sh
+      packaging/deb/build-deb.sh "$$(grep 'CDRIVE_VERSION' cdrive.h | head -1 | cut -d'"' -f2)" i386 artifacts/cdrive-linux-i386 artifacts
+      buildkite-agent artifact upload "artifacts/*"
 
   - label: ":linux: Build linux-arm64"
     key: build-linux-arm64
@@ -134,7 +138,9 @@ steps:
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-arm64
-      buildkite-agent artifact upload "artifacts/cdrive-linux-arm64"
+      chmod +x packaging/deb/build-deb.sh
+      packaging/deb/build-deb.sh "$$(grep 'CDRIVE_VERSION' cdrive.h | head -1 | cut -d'"' -f2)" arm64 artifacts/cdrive-linux-arm64 artifacts
+      buildkite-agent artifact upload "artifacts/*"
 
   - label: ":linux: Build linux-armhf"
     key: build-linux-armhf
@@ -168,7 +174,9 @@ steps:
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-armhf
-      buildkite-agent artifact upload "artifacts/cdrive-linux-armhf"
+      chmod +x packaging/deb/build-deb.sh
+      packaging/deb/build-deb.sh "$$(grep 'CDRIVE_VERSION' cdrive.h | head -1 | cut -d'"' -f2)" armhf artifacts/cdrive-linux-armhf artifacts
+      buildkite-agent artifact upload "artifacts/*"
 
   - label: ":windows: Build windows-x86_64"
     key: build-windows-x86_64
@@ -396,6 +404,26 @@ steps:
       cp out/dist/cdrive-darwin-arm64 artifacts/cdrive-darwin-arm64
       buildkite-agent artifact upload "artifacts/cdrive-darwin-arm64"
 
+  - label: ":fedora: Build RPM (x86_64)"
+    key: build-rpm
+    soft_fail: true
+    plugins:
+      - docker#v5.12.0:
+          image: "fedora:41"
+          shell: ["/bin/bash", "-e", "-c"]
+          workdir: "/build"
+          propagate-uid-gid: false
+          mount-buildkite-agent: true
+    command: |
+      set -euo pipefail
+      dnf install -y gcc make rpm-build pkgconfig libcurl-devel json-c-devel tar gzip
+      make srpm
+      rpmbuild --rebuild --define "_rpmdir /build/out/rpm" out/rpm/cdrive-*.src.rpm
+      mkdir -p artifacts
+      find out/rpm -name '*.rpm' ! -name '*.src.rpm' -exec cp {} artifacts/ \;
+      ls -lh artifacts/
+      buildkite-agent artifact upload "artifacts/*.rpm"
+
   - wait: ~
     continue_on_failure: false
 
@@ -431,7 +459,7 @@ steps:
       echo "--- Downloading all artifacts"
       for step in build-linux-x86_64 build-linux-i386 build-linux-arm64 build-linux-armhf \
                   build-windows-x86_64 build-windows-i386 \
-                  build-darwin-x86_64 build-darwin-arm64; do
+                  build-darwin-x86_64 build-darwin-arm64 build-rpm; do
         buildkite-agent artifact download "artifacts/*" . --step "$${step}" 2>&1 || true
       done
 

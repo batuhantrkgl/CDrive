@@ -109,6 +109,32 @@ scoop install cdrive
 
 PKGBUILD template: [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)
 
+### Debian / Ubuntu / Mint (`.deb`)
+
+Download the matching `.deb` from [Releases](https://github.com/batuhantrkgl/CDrive/releases) (`amd64`, `arm64`, `armhf`, `i386`):
+
+```bash
+sudo apt install ./cdrive_*_amd64.deb
+```
+
+### Nix / NixOS
+
+```bash
+nix run github:batuhantrkgl/CDrive
+```
+
+### Alpine Linux
+
+`APKBUILD` template: [`packaging/alpine/APKBUILD`](packaging/alpine/APKBUILD)
+
+### openSUSE / Alma / Rocky / Fedora (direct `.rpm`)
+
+Pre-built `.rpm` packages are attached to releases as an alternative to COPR:
+
+```bash
+sudo dnf install ./cdrive-*.x86_64.rpm
+```
+
 ### Fedora / RHEL / CentOS (Fedora COPR)
 
 CDrive is packaged and hosted on [Fedora COPR](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/):
