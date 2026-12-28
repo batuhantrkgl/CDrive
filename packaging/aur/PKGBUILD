@@ -1,6 +1,6 @@
 # Maintainer: Batuhan Türkoğlu <batuhanturkoglu37@gmail.com>
 pkgname=cdrive-bin
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Ultra-lightweight pure C99 command-line interface for Google Drive"
 arch=('x86_64' 'aarch64' 'armv7h' 'i686')
@@ -13,10 +13,10 @@ source_x86_64=("cdrive-${pkgver}-x86_64::${url}/releases/download/v${pkgver}/cdr
 source_aarch64=("cdrive-${pkgver}-aarch64::${url}/releases/download/v${pkgver}/cdrive-linux-arm64")
 source_armv7h=("cdrive-${pkgver}-armv7h::${url}/releases/download/v${pkgver}/cdrive-linux-armhf")
 source_i686=("cdrive-${pkgver}-i686::${url}/releases/download/v${pkgver}/cdrive-linux-i386")
-sha256sums_x86_64=('605d50bacdb4e1ed6452c35f8967891a52eb51586fb6a5f51ee691e269a78b99')
-sha256sums_aarch64=('b8ebd2652b80ec7b4b532b36f7051b69c77009fb6ece5272d4fe9b9dc9e51876')
-sha256sums_armv7h=('2c33a4def8191cfa20f5a19cd04dcb73385dccf4974135092846df416beb4973')
-sha256sums_i686=('5f3037d3632c4bd0484d1b61e891282e4d367d29a4b39dd539d8129b607466ca')
+sha256sums_x86_64=('dcf8cbc3a99559399ea515405ab53b1bb7e0c666cb4b26dbd8c7df7f80f9589d')
+sha256sums_aarch64=('d79151515e1fb9bd72442af47fb859fa7353cda66dd73f3d8e3bb7a2fab5060d')
+sha256sums_armv7h=('c2578422165c0f948b5e2d3551b2e90966ede22d36fc7111008e6c3a5a9010dc')
+sha256sums_i686=('7e69534fd6984c4d02a5068d1443c8b9fb17932122717e81e3532ceabded4db9')
 
 package() {
   install -Dm755 "${srcdir}/cdrive-${pkgver}-${CARCH}" "${pkgdir}/usr/bin/cdrive"

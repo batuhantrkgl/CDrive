@@ -49,20 +49,20 @@
 
 Most Google Drive CLIs ship tens of megabytes of Go or Python runtime. **CDrive** is pure C99 linked only to `libcurl` and `json-c` — with PKCE OAuth2, resumable transfers, Docs export, safe one-way sync, and clean `--json` output.
 
-| Binary (v1.1.0 release) | Size | TLS Backend |
+| Binary (v1.2.0 release) | Size | TLS Backend |
 | :--- | :---: | :--- |
-| `cdrive-linux-armhf` | **139 KB** | OpenSSL (system `libcurl`) |
-| `cdrive-linux-arm64` | **175 KB** | OpenSSL (system `libcurl`) |
-| `cdrive-linux-x86_64` | **176 KB** | OpenSSL (system `libcurl`) |
-| `cdrive-linux-i386` | **209 KB** | OpenSSL (system `libcurl`) |
-| `cdrive-darwin-x86_64` | **760 KB** | Native macOS Secure Transport |
-| `cdrive-darwin-arm64` | **838 KB** | Native macOS Secure Transport |
-| `cdrive-windows-i386.exe` | **1.8 MB** | Native Windows Schannel |
-| `cdrive-windows-x86_64.exe` | **1.9 MB** | Native Windows Schannel |
+| `cdrive-linux-armhf` | **144 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-arm64` | **179 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-x86_64` | **185 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-linux-i386` | **218 KB** | OpenSSL (system `libcurl`) |
+| `cdrive-darwin-x86_64` | **765 KB** | Native macOS Secure Transport |
+| `cdrive-darwin-arm64` | **839 KB** | Native macOS Secure Transport |
+| `cdrive-windows-i386.exe` | **1.9 MB** | Native Windows Schannel |
+| `cdrive-windows-x86_64.exe` | **2.0 MB** | Native Windows Schannel |
 
 | Feature | CDrive | rclone | gdrive / Python CLIs |
 | :--- | :---: | :---: | :---: |
-| Linux binary size | **~176 KB** | ~60 MB | ~15–50 MB (or runtime) |
+| Linux binary size | **~185 KB** | ~60 MB | ~15–50 MB (or runtime) |
 | Zero extra runtime deps | Yes | Yes | Varies |
 | OAuth2 PKCE + `state` CSRF | Yes | Yes | Often missing |
 | Resumable uploads & downloads | Yes | Yes | Partial |
