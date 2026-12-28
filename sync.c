@@ -38,8 +38,9 @@ static int upload_session_path(const char *source_path, long long file_size, con
                                char *out_path, size_t out_size) {
     char cfg[MAX_PATH_SIZE];
     if (cdrive_config_dir(cfg, sizeof(cfg)) != 0) return -1;
-    char udir[MAX_PATH_SIZE];
-    snprintf(udir, sizeof(udir), "%s%suploads", cfg, PATH_SEP);
+    char udir[MAX_PATH_SIZE + 16];
+    int un = snprintf(udir, sizeof(udir), "%s%suploads", cfg, PATH_SEP);
+    if (un < 0 || (size_t)un >= sizeof(udir)) return -1;
     struct stat st = {0};
     if (stat(udir, &st) != 0) {
         if (mkdir(udir, 0700) != 0 && errno != EEXIST) return -1;
@@ -633,11 +634,12 @@ int cdrive_pull_export(const char *file_id, const char *google_mime, const char 
         return -1;
     }
 
-    char final_name[MAX_PATH_SIZE];
+    char final_name[MAX_PATH_SIZE + 32];
     char clean[MAX_PATH_SIZE];
     sanitize_local_name(clean, output_name, sizeof(clean));
     if (ext && !strrchr(clean, '.')) {
-        snprintf(final_name, sizeof(final_name), "%s.%s", clean, ext);
+        int fn = snprintf(final_name, sizeof(final_name), "%s.%s", clean, ext);
+        if (fn < 0 || (size_t)fn >= sizeof(final_name)) return -1;
     } else {
         snprintf(final_name, sizeof(final_name), "%s", clean);
     }
