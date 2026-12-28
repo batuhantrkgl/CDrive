@@ -7,6 +7,7 @@
 [![Fedora COPR](https://img.shields.io/badge/Fedora%20COPR-batuhantrkgl%2Fcdrive-blue?logo=fedora)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Copr build status](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/package/cdrive/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/batuhantrkgl/cdrive/)
 [![Version](https://img.shields.io/badge/version-1.1.0-brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
+[![GitHub Downloads](https://img.shields.io/github/downloads/batuhantrkgl/CDrive/total?label=downloads&color=brightgreen)](https://github.com/batuhantrkgl/CDrive/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#cross-compilation)
 [![Dependencies](https://img.shields.io/badge/dependencies-libcurl%20%7C%20json--c-orange)](#prerequisites)
