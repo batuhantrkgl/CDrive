@@ -95,9 +95,7 @@ steps:
       make clean
       export PKG_CONFIG_PATH="/usr/lib/i386-linux-gnu/pkgconfig"
       export PKG_CONFIG_LIBDIR="/usr/lib/i386-linux-gnu/pkgconfig"
-      CFLAGS="-m32 $(pkg-config --cflags libcurl json-c)"
-      LIBS="$(pkg-config --libs libcurl json-c)"
-      make CC="gcc -m32" CFLAGS="$CFLAGS" HOST_LIBS="$LIBS -lm -lpthread"
+      make CC="gcc -m32"
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-i386
@@ -131,9 +129,7 @@ steps:
       make clean
       export PKG_CONFIG_PATH="/usr/lib/aarch64-linux-gnu/pkgconfig"
       export PKG_CONFIG_LIBDIR="/usr/lib/aarch64-linux-gnu/pkgconfig"
-      CFLAGS="$(pkg-config --cflags libcurl json-c)"
-      LIBS="$(pkg-config --libs libcurl json-c)"
-      make CC=aarch64-linux-gnu-gcc CFLAGS="$CFLAGS" HOST_LIBS="$LIBS -lm -lpthread"
+      make CC=aarch64-linux-gnu-gcc
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-arm64
@@ -167,9 +163,7 @@ steps:
       make clean
       export PKG_CONFIG_PATH="/usr/lib/arm-linux-gnueabihf/pkgconfig"
       export PKG_CONFIG_LIBDIR="/usr/lib/arm-linux-gnueabihf/pkgconfig"
-      CFLAGS="$(pkg-config --cflags libcurl json-c)"
-      LIBS="$(pkg-config --libs libcurl json-c)"
-      make CC=arm-linux-gnueabihf-gcc CFLAGS="$CFLAGS" HOST_LIBS="$LIBS -lm -lpthread"
+      make CC=arm-linux-gnueabihf-gcc
 
       mkdir -p artifacts
       cp out/dist/cdrive artifacts/cdrive-linux-armhf
