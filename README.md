@@ -25,6 +25,10 @@
 
 </div>
 
+<p align="center">
+  <img src="assets/demo.gif" alt="CDrive terminal demo" width="840" />
+</p>
+
 ---
 
 ## Features
