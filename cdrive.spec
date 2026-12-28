@@ -1,5 +1,5 @@
 Name:           cdrive
-Version:        1.2.0
+Version:        1.3.0
 Release:        1%{?dist}
 Summary:        Professional command-line interface for Google Drive
 
@@ -38,6 +38,13 @@ downloads, multi-file uploads, search, and structured JSON output.
 %{_mandir}/man1/%{name}.1*
 
 %changelog
+* Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.3.0-1
+- Reorganize sources cleanly under src/ and man/cdrive.1
+- Add pure-C MD5 (src/md5.c), config module (src/config.c), drives, revisions, star/unstar, verify, shortcut
+- Add .cdriveignore / --exclude, MD5 sync verification, --watch polling, sync summary, and resumable ETA
+- Upgrade interactive pull TUI with sizes, dates, / filter, and o/i/r/d hotkeys
+- Add Dockerfile, Winget manifest, APT repo builder script, and exclude debuginfo RPMs
+
 * Mon Dec 28 2026 Batuhan Türkoğlu <batuhanturkoglu37@gmail.com> - 1.2.0-1
 - Add open, du, and list --sort/--reverse/--limit
 - Add one-line installers (install.sh, install.ps1) and Homebrew/Scoop/AUR manifests

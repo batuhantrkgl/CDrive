@@ -21,8 +21,8 @@ chmod 0755 "${PKG_DIR}" "${PKG_DIR}/DEBIAN" "${PKG_DIR}/usr" \
   "${PKG_DIR}/usr/share/man/man1" "${PKG_DIR}/usr/share/doc" "${PKG_DIR}/usr/share/doc/cdrive"
 
 install -m 755 "$BIN_PATH" "${PKG_DIR}/usr/bin/cdrive"
-if [ -f cdrive.1 ]; then
-  gzip -9 -c cdrive.1 > "${PKG_DIR}/usr/share/man/man1/cdrive.1.gz"
+if [ -f man/cdrive.1 ]; then
+  gzip -9 -c man/cdrive.1 > "${PKG_DIR}/usr/share/man/man1/cdrive.1.gz"
   chmod 644 "${PKG_DIR}/usr/share/man/man1/cdrive.1.gz"
 fi
 if [ -f LICENSE ]; then

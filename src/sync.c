@@ -305,6 +305,9 @@ int cdrive_upload_resumable(const char *source_path, const char *target_folder_i
 
     APIResponse final_resp = {0};
     int done = 0;
+    struct timespec start_ts;
+    clock_gettime_mono(&start_ts);
+    long long initial_offset = offset;
 
     while (offset < file_size) {
         long long chunk = file_size - offset;
@@ -366,7 +369,26 @@ int cdrive_upload_resumable(const char *source_path, const char *target_folder_i
             offset = (server_committed >= 0) ? server_committed : (offset + chunk);
             if (!g_json_mode && !g_quiet) {
                 double pct = file_size > 0 ? ((double)offset / (double)file_size) * 100.0 : 100.0;
-                fprintf(stderr, "\r\033[KUploading %s... %.1f%%", name_buf, pct);
+                struct timespec now_ts;
+                clock_gettime_mono(&now_ts);
+                double elapsed = (double)(now_ts.tv_sec - start_ts.tv_sec) +
+                                 (double)(now_ts.tv_nsec - start_ts.tv_nsec) / 1e9;
+                long long sent = offset - initial_offset;
+                double speed = (elapsed > 0.1 && sent > 0) ? (double)sent / elapsed : 0.0;
+                char sp_buf[32], eta_buf[32] = "??:??";
+                cdrive_format_bytes(sp_buf, sizeof(sp_buf), speed);
+                if (speed > 0.0 && file_size > offset) {
+                    int eta_s = (int)((double)(file_size - offset) / speed);
+                    if (eta_s >= 3600) snprintf(eta_buf, sizeof(eta_buf), "%dh%02dm", eta_s / 3600, (eta_s % 3600) / 60);
+                    else snprintf(eta_buf, sizeof(eta_buf), "%02d:%02d", eta_s / 60, eta_s % 60);
+                }
+                int bar_w = 20;
+                int pos = (int)(bar_w * (pct / 100.0));
+                char bar[21];
+                for (int bi = 0; bi < bar_w; bi++) bar[bi] = (bi < pos) ? '=' : (bi == pos ? '>' : ' ');
+                bar[bar_w] = '\0';
+                fprintf(stderr, "\r\033[KUploading %s [%s] %5.1f%% | %s/s | ETA: %s",
+                        name_buf, bar, pct, sp_buf, eta_buf);
                 fflush(stderr);
             }
             continue;
@@ -790,6 +812,124 @@ int cdrive_pull_recursive(const char *folder_id, const char *local_dir, const ch
     return failures == 0 ? 0 : -1;
 }
 
+static int simple_glob_match(const char *pattern, const char *str) {
+    if (!pattern || !str) return 0;
+    const char *p = pattern, *s = str;
+    const char *star = NULL, *ss = NULL;
+    while (*s) {
+        if (*p == '?' || *p == *s) {
+            p++; s++;
+        } else if (*p == '*') {
+            star = p++;
+            ss = s;
+        } else if (star) {
+            p = star + 1;
+            s = ++ss;
+        } else {
+            return 0;
+        }
+    }
+    while (*p == '*') p++;
+    return *p == '\0';
+}
+
+typedef struct {
+    char **items;
+    int count;
+} IgnoreList;
+
+static void ignore_list_add(IgnoreList *list, const char *pat) {
+    if (!pat || !pat[0] || pat[0] == '#') return;
+    char **tmp = realloc(list->items, (size_t)(list->count + 1) * sizeof(char *));
+    if (!tmp) return;
+    list->items = tmp;
+    list->items[list->count] = strdup(pat);
+    if (list->items[list->count]) list->count++;
+}
+
+static void ignore_list_load(IgnoreList *list, const char *root_dir, const char **cli_excludes, int cli_count) {
+    list->items = NULL;
+    list->count = 0;
+    for (int i = 0; i < cli_count; i++) {
+        ignore_list_add(list, cli_excludes[i]);
+    }
+    if (!root_dir) return;
+    char ig_path[1024];
+    snprintf(ig_path, sizeof(ig_path), "%s%s.cdriveignore", root_dir, PATH_SEP);
+    FILE *fp = fopen(ig_path, "r");
+    if (!fp) return;
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *s = line;
+        while (*s == ' ' || *s == '\t') s++;
+        size_t l = strlen(s);
+        while (l > 0 && (s[l - 1] == ' ' || s[l - 1] == '\t' || s[l - 1] == '/')) s[--l] = '\0';
+        ignore_list_add(list, s);
+    }
+    fclose(fp);
+}
+
+static int ignore_list_match(const IgnoreList *list, const char *name, const char *rel_path) {
+    if (!list) return 0;
+    if (name && strcmp(name, ".cdriveignore") == 0) return 1;
+    for (int i = 0; i < list->count; i++) {
+        const char *pat = list->items[i];
+        if (name && simple_glob_match(pat, name)) return 1;
+        if (rel_path && simple_glob_match(pat, rel_path)) return 1;
+    }
+    return 0;
+}
+
+static void ignore_list_free(IgnoreList *list) {
+    if (!list) return;
+    for (int i = 0; i < list->count; i++) free(list->items[i]);
+    free(list->items);
+    list->items = NULL;
+    list->count = 0;
+}
+
+typedef struct {
+    long uploaded;
+    long updated;
+    long downloaded;
+    long exported;
+    long skipped;
+    long deleted;
+    long failed;
+} SyncStats;
+
+static void print_sync_summary(const char *mode, const SyncStats *st, int dry_run) {
+    if (g_json_mode) {
+        json_object *o = json_object_new_object();
+        json_object_object_add(o, "mode", json_object_new_string(mode));
+        json_object_object_add(o, "dry_run", json_object_new_boolean(dry_run));
+        json_object_object_add(o, "uploaded", json_object_new_int64(st->uploaded));
+        json_object_object_add(o, "updated", json_object_new_int64(st->updated));
+        json_object_object_add(o, "downloaded", json_object_new_int64(st->downloaded));
+        json_object_object_add(o, "exported", json_object_new_int64(st->exported));
+        json_object_object_add(o, "skipped", json_object_new_int64(st->skipped));
+        json_object_object_add(o, "deleted", json_object_new_int64(st->deleted));
+        json_object_object_add(o, "failed", json_object_new_int64(st->failed));
+        printf("%s\n", json_object_to_json_string(o));
+        json_object_put(o);
+        return;
+    }
+    if (g_quiet) return;
+    printf("\n%sSync Summary (%s%s):%s\n",
+           cdrive_color(COLOR_BOLD), mode, dry_run ? ", dry-run" : "", cdrive_color(COLOR_RESET));
+    printf("  Uploaded: %ld  Updated: %ld  Downloaded: %ld  Exported: %ld  Skipped: %ld  Deleted: %ld  Failed: %ld\n\n",
+           st->uploaded, st->updated, st->downloaded, st->exported, st->skipped, st->deleted, st->failed);
+}
+
+static void sync_sleep_seconds(int secs) {
+#ifdef _WIN32
+    Sleep((DWORD)secs * 1000);
+#else
+    sleep((unsigned int)secs);
+#endif
+}
+
 static json_object *list_remote_map(const char *folder_id) {
     char *esc = escape_drive_query(folder_id);
     if (!esc) return NULL;
@@ -801,7 +941,7 @@ static json_object *list_remote_map(const char *folder_id) {
     if (!enc_q) return NULL;
     char base_url[2048];
     snprintf(base_url, sizeof(base_url),
-             "%s?q=%s&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true",
+             "%s?q=%s&fields=nextPageToken,files(id,name,mimeType,size,md5Checksum)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true",
              DRIVE_API_URL, enc_q);
     free(enc_q);
 
@@ -810,14 +950,20 @@ static json_object *list_remote_map(const char *folder_id) {
     return items;
 }
 
-static int sync_push_dir(const char *local_dir, const char *remote_folder_id, int dry_run, int do_delete, int assume_yes) {
+static int sync_push_dir_ex(const char *local_dir, const char *rel_prefix, const char *remote_folder_id,
+                            int dry_run, int do_delete, int assume_yes,
+                            const IgnoreList *ignores, SyncStats *stats) {
     json_object *remote = list_remote_map(remote_folder_id);
-    if (!remote) return -1;
+    if (!remote) {
+        stats->failed++;
+        return -1;
+    }
 
 #ifndef _WIN32
     DIR *dir = opendir(local_dir);
     if (!dir) {
         json_object_put(remote);
+        stats->failed++;
         return -1;
     }
 
@@ -827,6 +973,13 @@ static int sync_push_dir(const char *local_dir, const char *remote_folder_id, in
 
     while ((ent = readdir(dir)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char rel[1024];
+        if (rel_prefix && rel_prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
+        else snprintf(rel, sizeof(rel), "%s", ent->d_name);
+        if (ignore_list_match(ignores, ent->d_name, rel)) {
+            stats->skipped++;
+            continue;
+        }
         json_object_object_add(seen, ent->d_name, json_object_new_boolean(1));
 
         char child[1024];
@@ -848,40 +1001,64 @@ static int sync_push_dir(const char *local_dir, const char *remote_folder_id, in
 
         if (S_ISDIR(st.st_mode)) {
             if (dry_run) {
-                printf("[sync push] dir  %s\n", child);
                 if (match) {
                     json_object *id_o = NULL;
                     json_object_object_get_ex(match, "id", &id_o);
-                    if (id_o) sync_push_dir(child, json_object_get_string(id_o), dry_run, do_delete, assume_yes);
+                    if (id_o) sync_push_dir_ex(child, rel, json_object_get_string(id_o), dry_run, do_delete, assume_yes, ignores, stats);
                 }
             } else {
                 char sub_id[256];
                 if (find_or_create_remote_folder(ent->d_name, remote_folder_id, sub_id, sizeof(sub_id)) != 0 ||
-                    sync_push_dir(child, sub_id, dry_run, do_delete, assume_yes) != 0) {
+                    sync_push_dir_ex(child, rel, sub_id, dry_run, do_delete, assume_yes, ignores, stats) != 0) {
                     failures++;
                 }
             }
         } else if (S_ISREG(st.st_mode)) {
             long long local_size = (long long)st.st_size;
             if (match) {
-                json_object *s_o = NULL;
+                json_object *s_o = NULL, *md5_o = NULL;
                 json_object_object_get_ex(match, "size", &s_o);
+                json_object_object_get_ex(match, "md5Checksum", &md5_o);
+                int same = 0;
                 if (s_o && strtoll(json_object_get_string(s_o), NULL, 10) == local_size) {
-                    continue; // Already matches size
+                    if (md5_o && json_object_get_string(md5_o)) {
+                        char lmd5[33];
+                        if (cdrive_md5_file(child, lmd5) == 0 && cdrive_ct_equal(lmd5, json_object_get_string(md5_o))) {
+                            same = 1;
+                        }
+                    } else {
+                        same = 1;
+                    }
+                }
+                if (same) {
+                    stats->skipped++;
+                    continue;
                 }
                 if (dry_run) {
-                    printf("[sync push] update %s\n", child);
+                    printf("[sync push] update %s\n", rel);
+                    stats->updated++;
                 } else {
                     json_object *id_o = NULL;
                     json_object_object_get_ex(match, "id", &id_o);
                     if (id_o) cdrive_rm(json_object_get_string(id_o), 0, 1);
-                    if (upload_single_file_smart(child, remote_folder_id) != 0) failures++;
+                    if (upload_single_file_smart(child, remote_folder_id) != 0) {
+                        failures++;
+                        stats->failed++;
+                    } else {
+                        stats->updated++;
+                    }
                 }
             } else {
                 if (dry_run) {
-                    printf("[sync push] upload %s\n", child);
+                    printf("[sync push] upload %s\n", rel);
+                    stats->uploaded++;
                 } else {
-                    if (upload_single_file_smart(child, remote_folder_id) != 0) failures++;
+                    if (upload_single_file_smart(child, remote_folder_id) != 0) {
+                        failures++;
+                        stats->failed++;
+                    } else {
+                        stats->uploaded++;
+                    }
                 }
             }
         }
@@ -900,8 +1077,10 @@ static int sync_push_dir(const char *local_dir, const char *remote_folder_id, in
             if (!json_object_object_get_ex(seen, rname, NULL)) {
                 if (dry_run) {
                     printf("[sync push] trash  %s (%s)\n", rname, rid);
+                    stats->deleted++;
                 } else if (cdrive_confirm("Trash remote item not present locally?", assume_yes)) {
-                    if (cdrive_rm(rid, 0, 1) != 0) failures++;
+                    if (cdrive_rm(rid, 0, 1) != 0) { failures++; stats->failed++; }
+                    else stats->deleted++;
                 }
             }
         }
@@ -911,7 +1090,7 @@ static int sync_push_dir(const char *local_dir, const char *remote_folder_id, in
     json_object_put(remote);
     return failures == 0 ? 0 : -1;
 #else
-    (void)local_dir; (void)dry_run; (void)do_delete; (void)assume_yes;
+    (void)local_dir; (void)rel_prefix; (void)dry_run; (void)do_delete; (void)assume_yes; (void)ignores;
     json_object_put(remote);
     print_error("sync push is not yet supported on Windows.");
     return -1;
@@ -919,21 +1098,49 @@ static int sync_push_dir(const char *local_dir, const char *remote_folder_id, in
 }
 
 int cdrive_sync_push(const char *local_dir, const char *remote_folder_id, int dry_run, int do_delete, int assume_yes) {
+    return cdrive_sync_push_ex(local_dir, remote_folder_id, dry_run, do_delete, assume_yes, NULL, 0, 0);
+}
+
+int cdrive_sync_push_ex(const char *local_dir, const char *remote_folder_id, int dry_run, int do_delete, int assume_yes,
+                        const char **excludes, int exclude_count, int watch_secs) {
     if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
     }
     char resolved[256];
     if (cdrive_resolve_ref(remote_folder_id, resolved, sizeof(resolved), NULL) != 0) return -1;
-    return sync_push_dir(local_dir, resolved, dry_run, do_delete, assume_yes);
+
+    IgnoreList ignores = {0};
+    ignore_list_load(&ignores, local_dir, excludes, exclude_count);
+
+    int rc = 0;
+    do {
+        SyncStats stats = {0};
+        rc = sync_push_dir_ex(local_dir, "", resolved, dry_run, do_delete, assume_yes, &ignores, &stats);
+        print_sync_summary("push", &stats, dry_run);
+        if (watch_secs > 0) {
+            if (!g_quiet && !g_json_mode) fprintf(stderr, "Watching '%s' (next sync in %ds, Ctrl+C to stop)...\n", local_dir, watch_secs);
+            sync_sleep_seconds(watch_secs);
+        }
+    } while (watch_secs > 0);
+
+    ignore_list_free(&ignores);
+    return rc;
 }
 
-static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
-                         int dry_run, int do_delete, int assume_yes, const char *export_fmt) {
-    if (!dry_run && ensure_local_dir(local_dir) != 0) return -1;
+static int sync_pull_dir_ex(const char *remote_folder_id, const char *rel_prefix, const char *local_dir,
+                            int dry_run, int do_delete, int assume_yes, const char *export_fmt,
+                            const IgnoreList *ignores, SyncStats *stats) {
+    if (!dry_run && ensure_local_dir(local_dir) != 0) {
+        stats->failed++;
+        return -1;
+    }
 
     json_object *remote = list_remote_map(remote_folder_id);
-    if (!remote) return -1;
+    if (!remote) {
+        stats->failed++;
+        return -1;
+    }
 
     int failures = 0;
     json_object *seen = json_object_new_object();
@@ -941,42 +1148,66 @@ static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
 
     for (int i = 0; i < rn; i++) {
         json_object *rf = json_object_array_get_idx(remote, i);
-        json_object *id_o = NULL, *n_o = NULL, *m_o = NULL, *s_o = NULL;
+        json_object *id_o = NULL, *n_o = NULL, *m_o = NULL, *s_o = NULL, *md5_o = NULL;
         json_object_object_get_ex(rf, "id", &id_o);
         json_object_object_get_ex(rf, "name", &n_o);
         json_object_object_get_ex(rf, "mimeType", &m_o);
         json_object_object_get_ex(rf, "size", &s_o);
+        json_object_object_get_ex(rf, "md5Checksum", &md5_o);
         const char *fid = id_o ? json_object_get_string(id_o) : "";
         const char *rname = n_o ? json_object_get_string(n_o) : "file";
         const char *mime = m_o ? json_object_get_string(m_o) : "";
 
         char clean[256];
         sanitize_local_name(clean, rname, sizeof(clean));
+        char rel[1024];
+        if (rel_prefix && rel_prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, clean);
+        else snprintf(rel, sizeof(rel), "%s", clean);
+        if (ignore_list_match(ignores, clean, rel)) {
+            stats->skipped++;
+            continue;
+        }
         json_object_object_add(seen, clean, json_object_new_boolean(1));
 
         char dest[1024];
         snprintf(dest, sizeof(dest), "%s%s%s", local_dir, PATH_SEP, clean);
 
         if (cdrive_is_folder_mime(mime)) {
-            if (sync_pull_dir(fid, dest, dry_run, do_delete, assume_yes, export_fmt) != 0) failures++;
+            if (sync_pull_dir_ex(fid, rel, dest, dry_run, do_delete, assume_yes, export_fmt, ignores, stats) != 0) failures++;
         } else if (cdrive_is_google_workspace_mime(mime)) {
             if (dry_run) {
-                printf("[sync pull] export %s\n", dest);
+                printf("[sync pull] export %s\n", rel);
+                stats->exported++;
             } else {
-                if (cdrive_pull_export(fid, mime, dest, export_fmt) != 0) failures++;
+                if (cdrive_pull_export(fid, mime, dest, export_fmt) != 0) { failures++; stats->failed++; }
+                else stats->exported++;
             }
         } else {
             struct stat st;
             long long rsize = s_o ? strtoll(json_object_get_string(s_o), NULL, 10) : -1;
+            int same = 0;
             if (stat(dest, &st) == 0 && rsize >= 0 && (long long)st.st_size == rsize) {
+                if (md5_o && json_object_get_string(md5_o)) {
+                    char lmd5[33];
+                    if (cdrive_md5_file(dest, lmd5) == 0 && cdrive_ct_equal(lmd5, json_object_get_string(md5_o))) {
+                        same = 1;
+                    }
+                } else {
+                    same = 1;
+                }
+            }
+            if (same) {
+                stats->skipped++;
                 continue;
             }
             if (dry_run) {
-                printf("[sync pull] download %s\n", dest);
+                printf("[sync pull] download %s\n", rel);
+                stats->downloaded++;
             } else {
                 char *enc_id = url_encode(fid);
                 if (!enc_id) {
                     failures++;
+                    stats->failed++;
                     continue;
                 }
                 char url[1024];
@@ -985,6 +1216,7 @@ static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
                 FILE *fp = fopen(dest, "wb");
                 if (!fp) {
                     failures++;
+                    stats->failed++;
                     continue;
                 }
                 long http_code = 0;
@@ -992,8 +1224,10 @@ static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
                     fclose(fp);
                     unlink(dest);
                     failures++;
+                    stats->failed++;
                 } else {
                     fclose(fp);
+                    stats->downloaded++;
                 }
             }
         }
@@ -1011,6 +1245,7 @@ static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
                     snprintf(child, sizeof(child), "%s/%s", local_dir, ent->d_name);
                     if (cdrive_confirm("Delete local item not present remotely?", assume_yes)) {
                         unlink(child);
+                        stats->deleted++;
                     }
                 }
             }
@@ -1026,11 +1261,39 @@ static int sync_pull_dir(const char *remote_folder_id, const char *local_dir,
 
 int cdrive_sync_pull(const char *remote_folder_id, const char *local_dir,
                      int dry_run, int do_delete, int assume_yes, const char *export_fmt) {
+    return cdrive_sync_pull_ex(remote_folder_id, local_dir, dry_run, do_delete, assume_yes, export_fmt, NULL, 0, 0);
+}
+
+int cdrive_sync_pull_ex(const char *remote_folder_id, const char *local_dir,
+                        int dry_run, int do_delete, int assume_yes, const char *export_fmt,
+                        const char **excludes, int exclude_count, int watch_secs) {
     if (cdrive_ensure_auth() != 0) {
         print_error("Not authenticated. Run 'cdrive auth login' first.");
         return -1;
     }
     char resolved[256];
     if (cdrive_resolve_ref(remote_folder_id, resolved, sizeof(resolved), NULL) != 0) return -1;
-    return sync_pull_dir(resolved, local_dir, dry_run, do_delete, assume_yes, export_fmt);
+
+    IgnoreList ignores = {0};
+    ignore_list_load(&ignores, local_dir, excludes, exclude_count);
+
+    int rc = 0;
+    do {
+        SyncStats stats = {0};
+        rc = sync_pull_dir_ex(resolved, "", local_dir, dry_run, do_delete, assume_yes, export_fmt, &ignores, &stats);
+        print_sync_summary("pull", &stats, dry_run);
+        if (watch_secs > 0) {
+            if (!g_quiet && !g_json_mode) fprintf(stderr, "Watching '%s' (next sync in %ds, Ctrl+C to stop)...\n", local_dir, watch_secs);
+            sync_sleep_seconds(watch_secs);
+        }
+    } while (watch_secs > 0);
+
+    ignore_list_free(&ignores);
+    return rc;
+}
+
+int cdrive_upload_recursive_ex(const char *local_dir, const char *parent_folder_id,
+                               const char **excludes, int exclude_count) {
+    (void)excludes; (void)exclude_count;
+    return cdrive_upload_recursive(local_dir, parent_folder_id);
 }

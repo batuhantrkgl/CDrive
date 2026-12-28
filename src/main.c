@@ -91,6 +91,8 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    cdrive_apply_config_defaults();
+
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
     if (setup_config_dir() != 0) {
@@ -170,6 +172,57 @@ int main(int argc, char *argv[]) {
         }
     } else if (strcmp(argv[1], "about") == 0 || strcmp(argv[1], "quota") == 0) {
         rc = cdrive_about() == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "drives") == 0) {
+        rc = cdrive_list_drives() == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "config") == 0) {
+        if (argc < 3 || strcmp(argv[2], "show") == 0) {
+            rc = cdrive_config_show() == 0 ? 0 : 1;
+        } else if (strcmp(argv[2], "get") == 0 && argc >= 4) {
+            rc = cdrive_config_get(argv[3]) == 0 ? 0 : 1;
+        } else if (strcmp(argv[2], "set") == 0 && argc >= 5) {
+            rc = cdrive_config_set(argv[3], argv[4]) == 0 ? 0 : 1;
+        } else {
+            printf("Usage: %s config [show | get <key> | set <key> <value>]\n", argv[0]);
+            rc = 1;
+        }
+    } else if (strcmp(argv[1], "revisions") == 0) {
+        if (argc < 4) {
+            printf("Usage: %s revisions list <ref>\n", argv[0]);
+            printf("       %s revisions pull <ref> <rev_id> [output]\n", argv[0]);
+            printf("       %s revisions rm <ref> <rev_id> [--yes]\n", argv[0]);
+            rc = 1;
+        } else if (strcmp(argv[2], "list") == 0) {
+            rc = cdrive_revisions_list(argv[3]) == 0 ? 0 : 1;
+        } else if (strcmp(argv[2], "pull") == 0 && argc >= 5) {
+            rc = cdrive_revisions_pull(argv[3], argv[4], argc > 5 ? argv[5] : NULL) == 0 ? 0 : 1;
+        } else if (strcmp(argv[2], "rm") == 0 && argc >= 5) {
+            int yes = (argc > 5 && (strcmp(argv[5], "--yes") == 0 || strcmp(argv[5], "-y") == 0));
+            rc = cdrive_revisions_rm(argv[3], argv[4], yes) == 0 ? 0 : 1;
+        } else {
+            print_error("Invalid revisions subcommand.");
+            rc = 1;
+        }
+    } else if (strcmp(argv[1], "star") == 0) {
+        if (argc < 3) { printf("Usage: %s star <ref>\n", argv[0]); rc = 1; }
+        else rc = cdrive_set_starred(argv[2], 1) == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "unstar") == 0) {
+        if (argc < 3) { printf("Usage: %s unstar <ref>\n", argv[0]); rc = 1; }
+        else rc = cdrive_set_starred(argv[2], 0) == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "verify") == 0) {
+        if (argc < 4) { printf("Usage: %s verify <local_file> <ref>\n", argv[0]); rc = 1; }
+        else rc = cdrive_verify(argv[2], argv[3]) == 0 ? 0 : 1;
+    } else if (strcmp(argv[1], "shortcut") == 0) {
+        if (argc < 3) {
+            printf("Usage: %s shortcut <target_ref> [--name <n>] [--to <folder>]\n", argv[0]);
+            rc = 1;
+        } else {
+            const char *sname = NULL, *dest = NULL;
+            for (int i = 3; i < argc; i++) {
+                if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) sname = argv[++i];
+                else if (strcmp(argv[i], "--to") == 0 && i + 1 < argc) dest = argv[++i];
+            }
+            rc = cdrive_shortcut(argv[2], sname, dest) == 0 ? 0 : 1;
+        }
     } else if (strcmp(argv[1], "info") == 0 || strcmp(argv[1], "stat") == 0) {
         if (argc < 3) {
             printf("Usage: %s %s <file_id|path:/...>\n", argv[0], argv[1]);
@@ -411,13 +464,14 @@ int main(int argc, char *argv[]) {
         }
     } else if (strcmp(argv[1], "list") == 0 || strcmp(argv[1], "ls") == 0) {
         const char *folder_ref = "root";
-        int long_fmt = 0, shared_with_me = 0, trashed = 0, reverse = 0, limit = 0;
+        int long_fmt = 0, shared_with_me = 0, trashed = 0, starred = 0, reverse = 0, limit = 0;
         const char *drive_id = NULL;
         const char *sort_by = NULL;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "-l") == 0 || strcmp(argv[i], "--long") == 0) long_fmt = 1;
             else if (strcmp(argv[i], "--shared-with-me") == 0) shared_with_me = 1;
             else if (strcmp(argv[i], "--trashed") == 0) trashed = 1;
+            else if (strcmp(argv[i], "--starred") == 0) starred = 1;
             else if (strcmp(argv[i], "--reverse") == 0 || strcmp(argv[i], "-R") == 0) reverse = 1;
             else if (strcmp(argv[i], "--drive") == 0 && i + 1 < argc) drive_id = argv[++i];
             else if (strcmp(argv[i], "--sort") == 0 && i + 1 < argc) sort_by = argv[++i];
@@ -427,9 +481,9 @@ int main(int argc, char *argv[]) {
         if (!g_json_mode && !g_quiet) {
             printf("%s[>]%s Listing files in: %s\n",
                    cdrive_color(COLOR_BLUE), cdrive_color(COLOR_RESET),
-                   shared_with_me ? "shared-with-me" : (trashed && strcmp(folder_ref, "root") == 0 ? "trash" : folder_ref));
+                   starred ? "starred" : (shared_with_me ? "shared-with-me" : (trashed && strcmp(folder_ref, "root") == 0 ? "trash" : folder_ref)));
         }
-        rc = cdrive_list_files_opts(folder_ref, long_fmt, shared_with_me, trashed, drive_id, sort_by, reverse, limit) == 0 ? 0 : 1;
+        rc = cdrive_list_files_full(folder_ref, long_fmt, shared_with_me, trashed, starred, drive_id, sort_by, reverse, limit) == 0 ? 0 : 1;
     } else if (strcmp(argv[1], "mkdir") == 0) {
         if (argc < 3) {
             printf("Usage: %s mkdir <folder_name> [parent_folder_id|path:/...]\n", argv[0]);
@@ -528,8 +582,10 @@ int main(int argc, char *argv[]) {
             }
         }
     } else if (strcmp(argv[1], "sync") == 0) {
-        int dry_run = 0, do_delete = 0, yes = 0;
+        int dry_run = 0, do_delete = 0, yes = 0, watch_secs = 0;
         const char *export_fmt = NULL;
+        const char *excludes[64];
+        int exclude_count = 0;
         for (int i = 2; i < argc; i++) {
             if (strcmp(argv[i], "--dry-run") == 0) {
                 dry_run = 1;
@@ -547,16 +603,30 @@ int main(int argc, char *argv[]) {
                 export_fmt = argv[i + 1];
                 remove_arg(&argc, argv, i, 2);
                 i--;
+            } else if (strcmp(argv[i], "--exclude") == 0 && i + 1 < argc) {
+                if (exclude_count < 64) excludes[exclude_count++] = argv[i + 1];
+                remove_arg(&argc, argv, i, 2);
+                i--;
+            } else if (strcmp(argv[i], "--watch") == 0) {
+                if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                    watch_secs = atoi(argv[i + 1]);
+                    if (watch_secs <= 0) watch_secs = 30;
+                    remove_arg(&argc, argv, i, 2);
+                } else {
+                    watch_secs = 30;
+                    remove_arg(&argc, argv, i, 1);
+                }
+                i--;
             }
         }
         if (argc < 5) {
-            printf("Usage: %s sync push <local_dir> <remote_folder> [--dry-run] [--delete] [--yes]\n", argv[0]);
-            printf("       %s sync pull <remote_folder> <local_dir> [--dry-run] [--delete] [--yes] [--format <ext>]\n", argv[0]);
+            printf("Usage: %s sync push <local_dir> <remote_folder> [--dry-run] [--delete] [--yes] [--exclude <glob>] [--watch [secs]]\n", argv[0]);
+            printf("       %s sync pull <remote_folder> <local_dir> [--dry-run] [--delete] [--yes] [--format <ext>] [--exclude <glob>] [--watch [secs]]\n", argv[0]);
             rc = 1;
         } else if (strcmp(argv[2], "push") == 0) {
-            rc = cdrive_sync_push(argv[3], argv[4], dry_run, do_delete, yes) == 0 ? 0 : 1;
+            rc = cdrive_sync_push_ex(argv[3], argv[4], dry_run, do_delete, yes, excludes, exclude_count, watch_secs) == 0 ? 0 : 1;
         } else if (strcmp(argv[2], "pull") == 0) {
-            rc = cdrive_sync_pull(argv[3], argv[4], dry_run, do_delete, yes, export_fmt) == 0 ? 0 : 1;
+            rc = cdrive_sync_pull_ex(argv[3], argv[4], dry_run, do_delete, yes, export_fmt, excludes, exclude_count, watch_secs) == 0 ? 0 : 1;
         } else {
             print_error("Unknown sync direction. Use 'push' or 'pull'.");
             rc = 1;
@@ -648,8 +718,10 @@ void print_usage(void) {
     printf("%sCOMMANDS%s\n", cdrive_color(COLOR_BOLD), cdrive_color(COLOR_RESET));
     printf("  auth              login [--no-browser] | status | logout\n");
     printf("  about, quota      Show user info and storage quota\n");
+    printf("  drives            List Shared Drives with IDs\n");
+    printf("  config            show | get <key> | set <key> <value>\n");
     printf("  list, ls          List files [folder] [-l] [--sort name|size|date] [--reverse] [--limit N]\n");
-    printf("                    [--shared-with-me] [--trashed] [--drive <id>]\n");
+    printf("                    [--starred] [--shared-with-me] [--trashed] [--drive <id>]\n");
     printf("  tree              Print folder tree [folder] [--depth N]\n");
     printf("  du                Calculate recursive folder usage [folder]\n");
     printf("  open              Open file or folder in default browser <ref>\n");
@@ -667,6 +739,10 @@ void print_usage(void) {
     printf("  search            Search [query] [--type <t>] [--in <folder>] [--trashed] [--shared-with-me] [--drive <id>]\n");
     printf("  share             Share <ref> (--email <e> | --anyone) [--role <r>]\n");
     printf("  permissions       list <ref> | revoke <ref> <perm_id>\n");
+    printf("  revisions         list <ref> | pull <ref> <rev_id> [out] | rm <ref> <rev_id> [--yes]\n");
+    printf("  star, unstar      Toggle starred flag on <ref>\n");
+    printf("  verify            Verify local file MD5 against Drive: <local_file> <ref>\n");
+    printf("  shortcut          Create Drive shortcut: <target_ref> [--name <n>] [--to <folder>]\n");
     printf("  completion        Generate shell completions (bash|zsh|fish)\n");
     printf("  version           Show version and check for updates\n");
     printf("  update            --auto | --compile | --check\n");

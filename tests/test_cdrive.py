@@ -27,8 +27,8 @@ def run(args, env=None, stdin_data=None):
 def main():
     assert BIN.exists(), f"Binary not found: {BIN}"
 
-    # 1. Version matches cdrive.h
-    hdr = (ROOT / "cdrive.h").read_text()
+    # 1. Version matches src/cdrive.h
+    hdr = (ROOT / "src" / "cdrive.h").read_text()
     m = re.search(r'#define\s+CDRIVE_VERSION\s+"([^"]+)"', hdr)
     assert m, "CDRIVE_VERSION missing in cdrive.h"
     expected_version = m.group(1)
@@ -155,7 +155,7 @@ def main():
         print("PASS: command usage exits")
 
         # 14. Zero system() calls in C sources
-        for cfile in ROOT.glob("*.c"):
+        for cfile in (ROOT / "src").glob("*.c"):
             txt = cfile.read_text()
             assert "system(" not in txt, f"Found system() in {cfile}"
         print("PASS: zero system() calls")
@@ -195,9 +195,48 @@ int main(void) {
 }
 ''')
             subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-std=c99", "-O2",
-                            f"-I{ROOT}", str(ROOT / "sha256.c"), str(tc), "-o", str(tbin)], check=True)
+                            f"-I{ROOT / 'src'}", str(ROOT / "src" / "sha256.c"),
+                            str(ROOT / "src" / "md5.c"), str(tc), "-o", str(tbin)], check=True)
             subprocess.run([str(tbin)], check=True)
             print("PASS: RFC 6234 SHA-256 & RFC 7636 PKCE unit tests")
+
+            # MD5 RFC 1321 unit test
+            tmd5 = Path(td) / "test_md5.c"
+            tmd5b = Path(td) / "test_md5"
+            tmd5.write_text(
+                '#include <assert.h>\n#include <string.h>\n#include "md5.h"\n'
+                'static void hx(const uint8_t d[16], char o[33]){static const char h[]="0123456789abcdef";'
+                'for(int i=0;i<16;i++){o[i*2]=h[d[i]>>4];o[i*2+1]=h[d[i]&0xf];}o[32]=0;}\n'
+                'int main(void){uint8_t d[16];char o[33];'
+                'cdrive_md5((const uint8_t*)"",0,d);hx(d,o);'
+                'assert(strcmp(o,"d41d8cd98f00b204e9800998ecf8427e")==0);'
+                'cdrive_md5((const uint8_t*)"abc",3,d);hx(d,o);'
+                'assert(strcmp(o,"900150983cd24fb0d6963f7d28e17f72")==0);return 0;}\n'
+            )
+            subprocess.run([cc, "-Wall", "-Wextra", "-Werror", "-std=c99", "-O2",
+                            f"-I{ROOT / 'src'}", str(ROOT / "src" / "md5.c"), str(tmd5), "-o", str(tmd5b)], check=True)
+            subprocess.run([str(tmd5b)], check=True)
+            print("PASS: RFC 1321 MD5 unit tests")
+
+        # 17. Config set/get/validation
+        r = run(["config", "set", "export_format", "md", "--json"], env=env)
+        assert r.returncode == 0 and json.loads(r.stdout)["value"] == "md"
+        r = run(["config", "get", "export_format", "--json"], env=env)
+        assert r.returncode == 0 and json.loads(r.stdout)["value"] == "md"
+        assert run(["config", "set", "bogus_key", "1"], env=env).returncode == 1
+        print("PASS: config set/get/validation")
+
+        # 18. New v1.3.0 command usage checks
+        for cmd in ("revisions", "star", "unstar", "verify", "shortcut"):
+            assert run([cmd], env=env).returncode == 1
+        print("PASS: v1.3.0 command usage exits")
+
+        # 19. Packaging script syntax checks
+        if shutil.which("sh"):
+            for script in ("packaging/deb/build-deb.sh", "packaging/apt/build-apt-repo.sh"):
+                sr = subprocess.run(["sh", "-n", str(ROOT / script)], capture_output=True, text=True)
+                assert sr.returncode == 0, f"{script}: {sr.stderr}"
+            print("PASS: packaging script syntax checks")
 
     print("ALL TESTS PASSED!")
 

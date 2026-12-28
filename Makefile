@@ -13,8 +13,10 @@ WHITE = \033[37m
 
 # Project configuration
 PROJECT_NAME = cdrive
-VERSION ?= $(shell grep 'CDRIVE_VERSION' cdrive.h | cut -d'"' -f2)
-SOURCES = main.c auth.c upload.c spinner.c version.c download.c sha256.c api.c cli.c path.c files.c perms.c sync.c
+SRC_DIR = src
+VERSION ?= $(shell grep 'CDRIVE_VERSION' $(SRC_DIR)/cdrive.h | cut -d'"' -f2)
+SOURCES = $(SRC_DIR)/main.c $(SRC_DIR)/auth.c $(SRC_DIR)/upload.c $(SRC_DIR)/spinner.c $(SRC_DIR)/version.c $(SRC_DIR)/download.c $(SRC_DIR)/sha256.c $(SRC_DIR)/md5.c $(SRC_DIR)/api.c $(SRC_DIR)/cli.c $(SRC_DIR)/config.c $(SRC_DIR)/path.c $(SRC_DIR)/files.c $(SRC_DIR)/perms.c $(SRC_DIR)/extras.c $(SRC_DIR)/sync.c
+HEADERS = $(SRC_DIR)/cdrive.h $(SRC_DIR)/compat.h $(SRC_DIR)/download.h $(SRC_DIR)/sha256.h $(SRC_DIR)/md5.h
 
 # Build directories
 OUT_DIR = out
@@ -100,7 +102,7 @@ TARGET_LDFLAGS_darwin-arm64 = -L/opt/osxcross/target/lib -isysroot /opt/osxcross
 
 
 # Object files
-OBJECTS = $(SOURCES:%.c=$(OBJ_DIR)/%.o)
+OBJECTS = $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SOURCES))
 
 # Default target - build for host system
 all: $(DIST_DIR)/$(PROJECT_NAME)
@@ -113,13 +115,13 @@ $(DIST_DIR)/$(PROJECT_NAME): $(OBJECTS)
 	@printf "$(GREEN)Build complete: $(BOLD)$@$(RESET)\n"
 
 # Compile source files
-$(OBJ_DIR)/%.o: %.c
+$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(OBJ_DIR) $(DEP_DIR)
 	@printf "$(BLUE)Compiling $(BOLD)$<$(RESET)$(BLUE)...$(RESET)\n"
-	$(CC) $(CFLAGS) $(HOST_CFLAGS) -MMD -MP -MF $(DEP_DIR)/$*.d -c $< -o $@
+	$(CC) $(CFLAGS) -I$(SRC_DIR) $(HOST_CFLAGS) -MMD -MP -MF $(DEP_DIR)/$*.d -c $< -o $@
 
 # Include generated dependency files
--include $(SOURCES:%.c=$(DEP_DIR)/%.d)
+-include $(patsubst $(SRC_DIR)/%.c,$(DEP_DIR)/%.d,$(SOURCES))
 
 # Debug build
 debug: CFLAGS = $(DEBUG_CFLAGS)
@@ -137,10 +139,10 @@ $(DIST_DIR):
 define cross_compile_rule
 cross-$(1): $(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1))
 
-$(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1)): $(SOURCES) cdrive.h compat.h download.h sha256.h | $(DIST_DIR)
+$(DIST_DIR)/$(PROJECT_NAME)-$(1)$(EXT_$(1)): $(SOURCES) $(HEADERS) | $(DIST_DIR)
 	@printf "$(YELLOW)Cross-compiling for $(BOLD)$(1)$(RESET)$(YELLOW)...$(RESET)\n"
 	@if command -v $(CC_$(1)) >/dev/null 2>&1; then \
-		$(CC_$(1)) $(CFLAGS) $(TARGET_CFLAGS_$(1)) $(LDFLAGS_$(1)) $(TARGET_LDFLAGS_$(1)) $(SOURCES) -o $$@ $(LIBS_$(word 1,$(subst -, ,$(1)))) && \
+		$(CC_$(1)) $(CFLAGS) -I$(SRC_DIR) $(TARGET_CFLAGS_$(1)) $(LDFLAGS_$(1)) $(TARGET_LDFLAGS_$(1)) $(SOURCES) -o $$@ $(LIBS_$(word 1,$(subst -, ,$(1)))) && \
 		printf "$(GREEN)Cross-compilation complete: $(BOLD)$$@$(RESET)\n" || \
 		(printf "$(RED)Cross-compilation failed for $(1)$(RESET)\n"; exit 1); \
 	else \
@@ -182,7 +184,7 @@ MANDIR ?= $(PREFIX)/share/man
 install: $(DIST_DIR)/$(PROJECT_NAME)
 	@mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
 	install -m 755 $(DIST_DIR)/$(PROJECT_NAME) $(DESTDIR)$(BINDIR)/$(PROJECT_NAME)
-	install -m 644 cdrive.1 $(DESTDIR)$(MANDIR)/man1/cdrive.1
+	install -m 644 man/cdrive.1 $(DESTDIR)$(MANDIR)/man1/cdrive.1
 	@printf "$(GREEN)Installation complete! You can now run '$(BOLD)$(PROJECT_NAME)$(RESET)$(GREEN)' from anywhere.$(RESET)\n"
 
 # Uninstall from system

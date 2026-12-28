@@ -10,6 +10,8 @@
 typedef struct {
     char id[256];
     char name[256];
+    char size_str[16];
+    char modified[20];
     int is_folder;
 } BrowserFile;
 
@@ -87,6 +89,74 @@ int cdrive_pull_file_by_id(const char *file_id, const char *output_filename) {
     return download_file_with_progress(file_id, final_filename);
 }
 
+static int tui_read_key(void) {
+#ifdef _WIN32
+    int c = _getch();
+    if (c == 0xE0 || c == 0x00) {
+        int s = _getch();
+        if (s == 0x48) return 'k';
+        if (s == 0x50) return 'j';
+        return 0;
+    }
+    return c;
+#else
+    struct termios old_t, raw_t;
+    tcgetattr(STDIN_FILENO, &old_t);
+    raw_t = old_t;
+    raw_t.c_lflag &= ~(unsigned int)(ECHO | ICANON);
+    raw_t.c_cc[VMIN] = 1;
+    raw_t.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw_t);
+
+    unsigned char c = 0;
+    int key = -1;
+    if (read(STDIN_FILENO, &c, 1) == 1) {
+        if (c == '\033') {
+            fd_set fds;
+            FD_ZERO(&fds);
+            FD_SET(STDIN_FILENO, &fds);
+            struct timeval tv = {0, 40000};
+            if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) > 0) {
+                unsigned char s0 = 0, s1 = 0;
+                if (read(STDIN_FILENO, &s0, 1) == 1 && s0 == '[' && read(STDIN_FILENO, &s1, 1) == 1) {
+                    if (s1 == 'A') key = 'k';
+                    else if (s1 == 'B') key = 'j';
+                    else key = 0;
+                }
+            } else {
+                key = '\033';
+            }
+        } else {
+            key = c;
+        }
+    }
+    tcsetattr(STDIN_FILENO, TCSANOW, &old_t);
+    return key;
+#endif
+}
+
+static int name_matches_ci(const char *hay, const char *needle) {
+    if (!needle || !needle[0]) return 1;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] &&
+               ((p[i] >= 'A' && p[i] <= 'Z') ? p[i] + 32 : p[i]) ==
+               ((needle[i] >= 'A' && needle[i] <= 'Z') ? needle[i] + 32 : needle[i])) {
+            i++;
+        }
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+static void tui_pause(void) {
+    printf("\nPress Enter to continue...");
+    fflush(stdout);
+    int ch;
+    while ((ch = getchar()) != '\n' && ch != EOF) {}
+}
+
 int cdrive_pull_interactive(void) {
     typedef struct {
         char id[256];
@@ -95,7 +165,6 @@ int cdrive_pull_interactive(void) {
 
     FolderBreadcrumb folder_stack[64];
     int stack_depth = 0;
-
     char current_folder_id[256] = "root";
     char current_folder_name[256] = "My Drive";
 
@@ -105,90 +174,170 @@ int cdrive_pull_interactive(void) {
 
         if (fetch_files_for_browser(current_folder_id, &files, &file_count) != 0) {
             print_error("Failed to fetch files from Google Drive.");
-            if (files) free(files);
+            free(files);
             return -1;
         }
 
         if (file_count == 0) {
-            print_info("This folder is empty. Press enter to go back.");
+            print_info("This folder is empty. Press Enter to go back.");
             (void)getchar();
-            if (files) {
-                free(files);
-                files = NULL;
-            }
+            free(files);
             if (stack_depth > 0) {
                 stack_depth--;
                 strcpy(current_folder_id, folder_stack[stack_depth].id);
                 strcpy(current_folder_name, folder_stack[stack_depth].name);
                 continue;
-            } else {
-                break;
             }
+            break;
         }
 
-        const char **options = malloc(sizeof(char *) * (file_count + 2));
-        if (!options) { print_error("Memory allocation failed."); free(files); return -1; }
-
-        char **option_strings = malloc(sizeof(char *) * file_count);
-        if (!option_strings) { print_error("Memory allocation failed."); free(files); free(options); return -1; }
-
-        for (int i = 0; i < file_count; i++) {
-            option_strings[i] = malloc(512);
-            if (files[i].is_folder) {
-                snprintf(option_strings[i], 512, "[DIR] %s", files[i].name);
-            } else {
-                snprintf(option_strings[i], 512, "[FILE] %s", files[i].name);
-            }
-            options[i] = option_strings[i];
-        }
-        options[file_count] = (stack_depth > 0) ? "[..] Go Back" : "[..] Refresh";
-        options[file_count + 1] = "Exit Browser";
-
-        char menu_title[512];
-        snprintf(menu_title, sizeof(menu_title), "Select a file or folder (current: %s)", current_folder_name);
-
-        int choice = show_interactive_menu(menu_title, options, file_count + 2);
-
-        // Terminal was already restored by disable_raw_mode() inside show_interactive_menu.
-        // The stty call was removed because it does not exist on Windows.
-
-        for (int i = 0; i < file_count; i++) { free(option_strings[i]); }
-        free(option_strings);
-        free(options);
-
-        if (choice == -1 || choice == file_count + 1) { free(files); break; }
-
-        if (choice == file_count) {
-            if (stack_depth > 0) {
-                stack_depth--;
-                strcpy(current_folder_id, folder_stack[stack_depth].id);
-                strcpy(current_folder_name, folder_stack[stack_depth].name);
-            } else {
-                strcpy(current_folder_id, "root");
-                strcpy(current_folder_name, "My Drive");
-            }
+        int *visible = malloc(sizeof(int) * (size_t)file_count);
+        if (!visible) {
             free(files);
-            continue;
+            return -1;
         }
+        char filter[128] = {0};
+        int selected = 0;
+        int start_idx = 0;
+        const int win_size = 12;
+        int reload = 0;
+        int exit_all = 0;
 
-        if (files[choice].is_folder) {
-            if (stack_depth < 64) {
-                snprintf(folder_stack[stack_depth].id, sizeof(folder_stack[stack_depth].id), "%s", current_folder_id);
-                snprintf(folder_stack[stack_depth].name, sizeof(folder_stack[stack_depth].name), "%s", current_folder_name);
-                stack_depth++;
+        while (!reload && !exit_all) {
+            int vis_count = 0;
+            for (int i = 0; i < file_count; i++) {
+                if (name_matches_ci(files[i].name, filter)) {
+                    visible[vis_count++] = i;
+                }
             }
-            strcpy(current_folder_id, files[choice].id);
-            strcpy(current_folder_name, files[choice].name);
-        } else {
-            char sanitized_name[256];
-            sanitize_filename(sanitized_name, files[choice].name, sizeof(sanitized_name));
-            download_file_with_progress(files[choice].id, sanitized_name);
-            printf("\nPress Enter to continue...");
-            int ch;
-            while ((ch = getchar()) != '\n' && ch != EOF);
+            int total_rows = vis_count + 1; // +1 for back/refresh row
+            if (selected >= total_rows) selected = total_rows - 1;
+            if (selected < 0) selected = 0;
+            if (selected < start_idx) start_idx = selected;
+            if (selected >= start_idx + win_size) start_idx = selected - win_size + 1;
+
+            printf("\033[2J\033[1;1H");
+            printf("%s[?] %s%s%s", cdrive_color(COLOR_CYAN), cdrive_color(COLOR_BOLD), current_folder_name, cdrive_color(COLOR_RESET));
+            if (filter[0]) printf("  %s(filter: /%s)%s", cdrive_color(COLOR_YELLOW), filter, cdrive_color(COLOR_RESET));
+            printf("\n");
+            printf("  %s↑/↓ j/k%s move  %sEnter%s open/dl  %s/%s filter  %so%s browser  %si%s info  %sr%s rename  %sd%s trash  %sq%s quit\n\n",
+                   cdrive_color(COLOR_YELLOW), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_GREEN), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_CYAN), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_CYAN), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_CYAN), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_CYAN), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_RED), cdrive_color(COLOR_RESET),
+                   cdrive_color(COLOR_RED), cdrive_color(COLOR_RESET));
+
+            int end_idx = start_idx + win_size;
+            if (end_idx > total_rows) end_idx = total_rows;
+            for (int r = start_idx; r < end_idx; r++) {
+                const char *ptr = (r == selected) ? " > " : "   ";
+                if (r == selected) printf("%s%s%s", cdrive_color(COLOR_GREEN), ptr, cdrive_color(COLOR_RESET));
+                else printf("%s", ptr);
+
+                if (r < vis_count) {
+                    BrowserFile *bf = &files[visible[r]];
+                    printf("%s%-6s%s  %9s  %-16s  %s%s%s\n",
+                           cdrive_color(bf->is_folder ? COLOR_CYAN : COLOR_WHITE),
+                           bf->is_folder ? "[DIR]" : "[FILE]",
+                           cdrive_color(COLOR_RESET),
+                           bf->is_folder ? "-" : bf->size_str,
+                           bf->modified,
+                           (r == selected) ? cdrive_color(COLOR_BOLD) : "",
+                           bf->name,
+                           cdrive_color(COLOR_RESET));
+                } else {
+                    printf("%s%s%s\n",
+                           (r == selected) ? cdrive_color(COLOR_BOLD) : cdrive_color(COLOR_YELLOW),
+                           (stack_depth > 0) ? "[..] Go Back" : "[..] Refresh",
+                           cdrive_color(COLOR_RESET));
+                }
+            }
+            if (start_idx + win_size < total_rows) {
+                printf("   %s... (%d more)%s\n", cdrive_color(COLOR_YELLOW), total_rows - (start_idx + win_size), cdrive_color(COLOR_RESET));
+            }
+            fflush(stdout);
+
+            int key = tui_read_key();
+            if (key == 'k') {
+                selected = (selected > 0) ? selected - 1 : total_rows - 1;
+            } else if (key == 'j') {
+                selected = (selected < total_rows - 1) ? selected + 1 : 0;
+            } else if (key == 'q' || key == 'Q' || key == '\033') {
+                exit_all = 1;
+            } else if (key == '/') {
+                printf("\n  Filter (empty to clear): ");
+                fflush(stdout);
+                if (fgets(filter, sizeof(filter), stdin)) {
+                    filter[strcspn(filter, "\r\n")] = '\0';
+                }
+                selected = 0;
+                start_idx = 0;
+            } else if (key == '\n' || key == '\r') {
+                printf("\033[2J\033[1;1H");
+                if (selected == vis_count) {
+                    if (stack_depth > 0) {
+                        stack_depth--;
+                        strcpy(current_folder_id, folder_stack[stack_depth].id);
+                        strcpy(current_folder_name, folder_stack[stack_depth].name);
+                    }
+                    reload = 1;
+                } else {
+                    BrowserFile *bf = &files[visible[selected]];
+                    if (bf->is_folder) {
+                        if (stack_depth < 64) {
+                            snprintf(folder_stack[stack_depth].id, sizeof(folder_stack[stack_depth].id), "%s", current_folder_id);
+                            snprintf(folder_stack[stack_depth].name, sizeof(folder_stack[stack_depth].name), "%s", current_folder_name);
+                            stack_depth++;
+                        }
+                        strcpy(current_folder_id, bf->id);
+                        strcpy(current_folder_name, bf->name);
+                        reload = 1;
+                    } else {
+                        cdrive_download_with_export(bf->id, bf->name, NULL);
+                        tui_pause();
+                    }
+                }
+            } else if (selected < vis_count) {
+                BrowserFile *bf = &files[visible[selected]];
+                if (key == 'o' || key == 'O') {
+                    printf("\033[2J\033[1;1H");
+                    cdrive_open(bf->id);
+                    tui_pause();
+                } else if (key == 'i' || key == 'I') {
+                    printf("\033[2J\033[1;1H");
+                    cdrive_info(bf->id);
+                    tui_pause();
+                } else if (key == 'r' || key == 'R') {
+                    printf("\n  New name for '%s': ", bf->name);
+                    fflush(stdout);
+                    char new_name[256];
+                    if (fgets(new_name, sizeof(new_name), stdin)) {
+                        new_name[strcspn(new_name, "\r\n")] = '\0';
+                        if (new_name[0]) {
+                            cdrive_mv(bf->id, new_name, NULL);
+                            reload = 1;
+                        }
+                    }
+                    tui_pause();
+                } else if (key == 'd' || key == 'D') {
+                    printf("\n  Move '%s' to trash? [y/N]: ", bf->name);
+                    fflush(stdout);
+                    char ans[16];
+                    if (fgets(ans, sizeof(ans), stdin) && (ans[0] == 'y' || ans[0] == 'Y')) {
+                        cdrive_rm(bf->id, 0, 1);
+                        reload = 1;
+                    }
+                    tui_pause();
+                }
+            }
         }
 
+        free(visible);
         free(files);
+        if (exit_all) break;
     }
 
     return 0;
@@ -259,12 +408,12 @@ static int fetch_files_for_browser(const char *folder_id, BrowserFile **files, i
                 break;
             }
             snprintf(url, sizeof(url),
-                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType)&orderBy=folder,name&pageSize=1000&pageToken=%s",
+                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&orderBy=folder,name&pageSize=1000&pageToken=%s",
                      DRIVE_API_URL, encoded_folder_id, encoded_token);
             free(encoded_token);
         } else {
             snprintf(url, sizeof(url),
-                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType)&orderBy=folder,name&pageSize=1000",
+                     "%s?q=%%27%s%%27%%20in%%20parents%%20and%%20trashed=false&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime)&orderBy=folder,name&pageSize=1000",
                      DRIVE_API_URL, encoded_folder_id);
         }
 
@@ -302,19 +451,30 @@ static int fetch_files_for_browser(const char *folder_id, BrowserFile **files, i
                 }
                 for (int i = 0; i < n; i++) {
                     json_object *file_obj = json_object_array_get_idx(files_array, i);
-                    json_object *id_obj = NULL, *name_obj = NULL, *mime_obj = NULL;
+                    json_object *id_obj = NULL, *name_obj = NULL, *mime_obj = NULL, *size_obj = NULL, *mod_obj = NULL;
                     json_object_object_get_ex(file_obj, "id", &id_obj);
                     json_object_object_get_ex(file_obj, "name", &name_obj);
                     json_object_object_get_ex(file_obj, "mimeType", &mime_obj);
+                    json_object_object_get_ex(file_obj, "size", &size_obj);
+                    json_object_object_get_ex(file_obj, "modifiedTime", &mod_obj);
 
                     const char *id_str = id_obj ? json_object_get_string(id_obj) : "";
                     const char *name_str = name_obj ? json_object_get_string(name_obj) : "unknown";
                     const char *mime_str = mime_obj ? json_object_get_string(mime_obj) : "";
+                    const char *mod_str = mod_obj ? json_object_get_string(mod_obj) : "";
 
                     strncpy((*files)[*count].id, id_str ? id_str : "", sizeof((*files)[*count].id) - 1);
                     (*files)[*count].id[sizeof((*files)[*count].id) - 1] = '\0';
                     sanitize_filename((*files)[*count].name, name_str ? name_str : "unknown", sizeof((*files)[*count].name));
                     (*files)[*count].is_folder = (mime_str && strcmp(mime_str, "application/vnd.google-apps.folder") == 0);
+                    if (size_obj && json_object_get_string(size_obj) && !(*files)[*count].is_folder) {
+                        cdrive_format_bytes((*files)[*count].size_str, sizeof((*files)[*count].size_str),
+                                            strtod(json_object_get_string(size_obj), NULL));
+                    } else {
+                        strcpy((*files)[*count].size_str, "-");
+                    }
+                    snprintf((*files)[*count].modified, sizeof((*files)[*count].modified), "%.16s", mod_str ? mod_str : "-");
+                    if ((*files)[*count].modified[10] == 'T') (*files)[*count].modified[10] = ' ';
                     (*count)++;
                 }
             }

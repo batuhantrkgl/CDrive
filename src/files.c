@@ -558,6 +558,11 @@ static int cmp_by_name(const void *a, const void *b) {
 
 int cdrive_list_files_opts(const char *folder_ref, int long_fmt, int shared_with_me, int trashed,
                            const char *drive_id, const char *sort_by, int reverse, int limit) {
+    return cdrive_list_files_full(folder_ref, long_fmt, shared_with_me, trashed, 0, drive_id, sort_by, reverse, limit);
+}
+
+int cdrive_list_files_full(const char *folder_ref, int long_fmt, int shared_with_me, int trashed,
+                           int starred, const char *drive_id, const char *sort_by, int reverse, int limit) {
     if (sort_by && sort_by[0] &&
         strcasecmp(sort_by, "name") != 0 &&
         strcasecmp(sort_by, "size") != 0 &&
@@ -571,7 +576,9 @@ int cdrive_list_files_opts(const char *folder_ref, int long_fmt, int shared_with
     }
 
     char qbuf[2048];
-    if (shared_with_me) {
+    if (starred) {
+        snprintf(qbuf, sizeof(qbuf), "starred=true and trashed=%s", trashed ? "true" : "false");
+    } else if (shared_with_me) {
         snprintf(qbuf, sizeof(qbuf), "sharedWithMe=true and trashed=%s", trashed ? "true" : "false");
     } else if (trashed && (!folder_ref || strcmp(folder_ref, "root") == 0)) {
         snprintf(qbuf, sizeof(qbuf), "trashed=true");

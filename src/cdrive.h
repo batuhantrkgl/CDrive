@@ -21,6 +21,7 @@
 #include "download.h"
 #include "compat.h"
 #include "sha256.h"
+#include "md5.h"
 
 // Platform-specific includes
 #ifdef _WIN32 // Windows specific definitions
@@ -141,7 +142,7 @@ int cdrive_list_files(const char *folder_id);
 int cdrive_create_folder(const char *folder_name, const char *parent_id);
 
 // Version and update information
-#define CDRIVE_VERSION "1.2.0"
+#define CDRIVE_VERSION "1.3.0"
 #define CDRIVE_RELEASE_DATE "2026-12-28"
 #define GITHUB_REPO_URL "https://api.github.com/repos/batuhantrkgl/CDrive/releases/latest"
 #define GITHUB_REPO_HTML_URL "https://github.com/batuhantrkgl/CDrive"
@@ -217,9 +218,31 @@ int cdrive_empty_trash(int assume_yes);
 int cdrive_about(void);
 int cdrive_list_files_ex(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id);
 int cdrive_list_files_opts(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, const char *drive_id, const char *sort_by, int reverse, int limit);
+int cdrive_list_files_full(const char *folder_ref, int long_fmt, int shared_with_me, int trashed, int starred, const char *drive_id, const char *sort_by, int reverse, int limit);
 int cdrive_open(const char *ref);
 int cdrive_du(const char *folder_ref);
 int open_browser_url(const char *url);
+
+// Config (config.c)
+void cdrive_apply_config_defaults(void);
+int cdrive_config_get_str(const char *key, char *out, size_t out_size);
+int cdrive_config_show(void);
+int cdrive_config_get(const char *key);
+int cdrive_config_set(const char *key, const char *value);
+
+// Drive API gems (extras.c)
+int cdrive_list_drives(void);
+int cdrive_revisions_list(const char *ref);
+int cdrive_revisions_pull(const char *ref, const char *rev_id, const char *out_name);
+int cdrive_revisions_rm(const char *ref, const char *rev_id, int assume_yes);
+int cdrive_set_starred(const char *ref, int starred);
+int cdrive_verify(const char *local_path, const char *ref);
+int cdrive_shortcut(const char *target_ref, const char *name, const char *dest_folder_ref);
+
+// Sync with ignore, MD5, watch, summary (sync.c)
+int cdrive_sync_push_ex(const char *local_dir, const char *remote_folder_id, int dry_run, int do_delete, int assume_yes, const char **excludes, int exclude_count, int watch_secs);
+int cdrive_sync_pull_ex(const char *remote_folder_id, const char *local_dir, int dry_run, int do_delete, int assume_yes, const char *export_fmt, const char **excludes, int exclude_count, int watch_secs);
+int cdrive_upload_recursive_ex(const char *local_dir, const char *parent_folder_id, const char **excludes, int exclude_count);
 int cdrive_search_ex(const char *query, const char *type_filter, const char *in_folder_ref, int trashed, int shared_with_me, const char *drive_id);
 int cdrive_tree(const char *folder_ref, int max_depth);
 int cdrive_cat(const char *ref, const char *export_fmt);
